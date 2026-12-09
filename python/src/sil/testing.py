@@ -98,11 +98,18 @@ def run_simulation(manifest: Manifest, *, runner: str | Path,
     workdir = Path(workdir)
     ref = manifest.write(workdir / "manifest.json")
     mcap_path = workdir / "out.mcap"
-    proc = subprocess.run(
-        [str(runner), str(ref.path), "-o", str(mcap_path),
-         *deadline_argument],
-        capture_output=True, text=True,
-    )
+    try:
+        proc = subprocess.run(
+            [str(runner), str(ref.path), "-o", str(mcap_path),
+             *deadline_argument],
+            capture_output=True, text=True,
+        )
+    except OSError as error:
+        # Exit 2 is the usage status; a runner that cannot start is an
+        # environment problem, as matrix.py:188 states.
+        raise RunFailure(
+            f"cannot start runner {str(runner)!r}: {error.strerror}", 2
+        ) from error
     if proc.returncode != 0:
         raise RunFailure(proc.stderr.strip(), proc.returncode)
 
