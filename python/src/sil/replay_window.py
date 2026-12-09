@@ -55,9 +55,8 @@ from mcap.exceptions import McapError
 from mcap.reader import make_reader
 from mcap.writer import LIBRARY_IDENTIFIER, CompressionType, Writer
 
-from sil import build_info
+from sil import build_info, strict_json
 from sil._schema_types import FORMATS, INT_RANGES, SIZES
-from sil import strict_json
 from sil.recording import record_mode
 
 WINDOW_VERSION = 1

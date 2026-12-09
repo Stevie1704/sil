@@ -12,8 +12,7 @@ from __future__ import annotations
 import json
 
 from ._schema_types import INT_RANGES
-from .strict_json import RepeatedKey, pointer
-from . import strict_json
+from .strict_json import RepeatedKey, loads as strict_loads, pointer
 
 __all__ = ["LoneSurrogate", "RepeatedKey", "loads", "pointer"]
 
@@ -30,7 +29,7 @@ def loads(text: str | bytes):
     if isinstance(text, bytes):
         text = text.decode("utf-8-sig")
     try:
-        doc = strict_json.loads(text, parse_int=_parse_int)
+        doc = strict_loads(text, parse_int=_parse_int)
     except RepeatedKey:
         _refuse_lone_surrogate(json.loads(text))
         raise
