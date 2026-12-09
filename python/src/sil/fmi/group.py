@@ -347,7 +347,7 @@ class FmuGroupParticipant(StepParticipant):
         paths = instance_paths(self._declared)
         if not paths:
             raise ManifestError(
-                "a group declares at least one --instance <name>=<path>"
+                "a group declares at least one --instance <name> <path>"
             )
         if not self._profile:
             raise ManifestError(

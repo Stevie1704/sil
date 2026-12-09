@@ -46,6 +46,7 @@ from can_fixture import (
 )
 from conftest import ROOT
 from sil.fmi import CoSimulation, FmuGroupParticipant, library_suffix, platform_directory
+from sil.fmi.cli import _arguments, _participant
 from sil.manifest import Manifest, SubscriberRoute
 from sil.participant import Input, ManifestError, ParticipantFailure
 from sil.testing import RunFailure, run_simulation
@@ -653,6 +654,16 @@ class TestGroupsRejectedBeforeStepping:
         participant = FmuGroupParticipant([], profile=CAN_PROFILE)
         with pytest.raises(ManifestError, match="at least one --instance"):
             participant.on_init(init_line({}, SCHEMAS))
+
+    def test_a_group_without_an_instance_names_the_declaration_form(self):
+        participant = FmuGroupParticipant([], profile=CAN_PROFILE)
+        with pytest.raises(ManifestError, match=re.escape("--instance <name> <path>")):
+            participant.on_init(init_line({}, SCHEMAS))
+
+    def test_a_participant_with_neither_fmu_nor_group_names_the_declaration_form(self):
+        rejection = _participant(_arguments([]))
+        with pytest.raises(ManifestError, match=re.escape("--instance <name> <path>")):
+            rejection.on_init(init_line({}, SCHEMAS))
 
     @pytest.mark.parametrize("name,reason", [
         ("a/b", "carries a '/'"),
