@@ -32,11 +32,10 @@ class Extraction:
 
     def unpack(self, archive: Path, instance: str = "") -> Path:
         """Extract one archive, under its instance name where it has one."""
-        extracted = self.root
-        if instance:
-            extracted = self.root / instance
-            extracted.mkdir()
+        extracted = self.root / instance if instance else self.root
         try:
+            if instance:
+                extracted.mkdir()
             with zipfile.ZipFile(archive) as opened:
                 opened.extractall(extracted)
         except (OSError, zipfile.BadZipFile) as error:

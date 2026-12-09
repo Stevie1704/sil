@@ -67,6 +67,11 @@ def instance_paths(declared: Sequence[Sequence[str]]) -> dict[str, Path]:
                 f"{'no FMU' if name else 'nothing'}; an instance is a name and "
                 f"the path of one FMU"
             )
+        if "/" in name:
+            raise ManifestError(
+                f"instance {name!r} carries a '/'; an instance name is one "
+                f"directory name"
+            )
         if "." in name:
             raise ManifestError(
                 f"instance {name!r} carries a '.'; an instance name is what "

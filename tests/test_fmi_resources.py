@@ -3,11 +3,13 @@ import hashlib
 import json
 import platform
 import struct
+import zipfile
 from pathlib import Path
 
 import pytest
 from sil.fmi.archive import Extraction
 from sil.manifest import Manifest
+from sil.participant import ManifestError
 
 FIXTURES = Path(__file__).parent / "fixtures/pythonfmu3"
 linux_fmu = pytest.mark.skipif(
@@ -26,6 +28,32 @@ def test_absent_resources_have_no_path(tmp_path):
     assert Extraction.resource_path(tmp_path) is None
     (tmp_path / "resources").mkdir()
     assert Extraction.resource_path(tmp_path) == tmp_path / "resources"
+
+
+@pytest.fixture
+def extraction(tmp_path):
+    made = Extraction(tmp_path)
+    yield made
+    made.cleanup()
+
+
+def _archive(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>")
+    return path
+
+
+def test_an_instance_directory_that_already_exists_is_a_manifest_error(tmp_path, extraction):
+    archive = _archive(tmp_path / "node.fmu")
+    extraction.unpack(archive, "node")
+    with pytest.raises(ManifestError, match="of instance 'node'"):
+        extraction.unpack(archive, "node")
+
+
+def test_an_instance_directory_that_cannot_be_made_is_a_manifest_error(tmp_path, extraction):
+    archive = _archive(tmp_path / "node.fmu")
+    with pytest.raises(ManifestError, match="of instance 'a/b'"):
+        extraction.unpack(archive, "a/b")
 
 
 @linux_fmu
