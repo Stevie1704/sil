@@ -44,3 +44,26 @@ def test_in_schedule_assertion_failure_fails_the_pytest_test(sil_run, tmp_path):
             manifest_with_checker("TicksAreWrong"),
             runner=sil_run, workdir=tmp_path,
         )
+
+
+def _non_executable(path):
+    path.write_text("#!/bin/sh\n")
+    path.chmod(0o644)
+    return path
+
+
+@pytest.mark.parametrize("make_runner", [
+    lambda tmp: tmp / "no-such-sil-run",
+    lambda tmp: _non_executable(tmp / "sil-run-not-executable"),
+], ids=["missing", "not-executable"])
+def test_a_runner_that_cannot_start_is_a_run_failure_with_usage_status(
+        tmp_path, make_runner):
+    runner = make_runner(tmp_path)
+
+    with pytest.raises(RunFailure) as failure:
+        run_simulation(manifest_with_checker("TicksAreCorrect"),
+                       runner=runner, workdir=tmp_path)
+
+    assert failure.value.exit_code == 2
+    assert "cannot start runner" in str(failure.value)
+    assert str(runner) in str(failure.value)
