@@ -42,7 +42,7 @@ def loads(text: str, *, parse_float=None, parse_int=None):
     repeated = _RepeatRecorder()
     doc = json.loads(text, parse_float=_finite_float(parse_float or float),
                      parse_int=_finite_int(parse_int or int),
-                     parse_constant=_reject_constant,
+                     parse_constant=_refuse_constant,
                      object_pairs_hook=repeated)
     if repeated.found:
         raise RepeatedKey(_repeats(doc, repeated.found))
@@ -70,7 +70,7 @@ def _overflow(text: str) -> NonFiniteNumber:
     return NonFiniteNumber(f"number overflow parsing '{text}'")
 
 
-def _reject_constant(text: str):
+def _refuse_constant(text: str):
     raise NonFiniteNumber(f"invalid literal '{text}'")
 
 

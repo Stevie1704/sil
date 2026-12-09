@@ -9,6 +9,7 @@ reachable from a Run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -394,6 +395,54 @@ def test_seal_refuses_a_manifest_that_repeats_a_key(
     assert "Manifest library.json: object '' repeats key 'epoch_ns'" in \
         proc.stderr
     assert not (root / "bundle.lock.json").exists()
+
+
+REPEATS = {
+    "top level": ("{", '{"runs": [], ', "object '' repeats key 'runs'"),
+    "inside a Run": ('"manifest": "library.json"',
+                     '"manifest": "library.json", "manifest": "library.json"',
+                     "object '/runs/0' repeats key 'manifest'"),
+}
+
+
+def repeat_a_declaration_key(root: Path, where: str) -> str:
+    """Write a repeated key into the declaration; the expected message."""
+    old, new, message = REPEATS[where]
+    declaration = root / "bundle.json"
+    declaration.write_text(declaration.read_text().replace(old, new, 1))
+    return f"bundle.json: {message}"
+
+
+@pytest.mark.parametrize("where", sorted(REPEATS))
+def test_seal_refuses_a_declaration_that_repeats_a_key(
+        tmp_path, runtime, library_binary, where):
+    # The kept value would hide what the author wrote first.
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    message = repeat_a_declaration_key(root, where)
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert message in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+@pytest.mark.parametrize("where", sorted(REPEATS))
+def test_verify_refuses_a_sealed_declaration_that_repeats_a_key(
+        library_bundle, runtime, where):
+    # As a bundle that a release which accepted the repeat sealed.
+    message = repeat_a_declaration_key(library_bundle, where)
+    lock_path = library_bundle / "bundle.lock.json"
+    lock = json.loads(lock_path.read_text())
+    lock["contents_sha256"]["bundle.json"] = hashlib.sha256(
+        (library_bundle / "bundle.json").read_bytes()).hexdigest()
+    lock_path.write_text(json.dumps(lock))
+
+    proc = sil_bundle(runtime, "verify", library_bundle)
+
+    assert proc.returncode == 2, proc.stderr
+    assert message in proc.stderr
 
 
 def test_a_sealed_bundle_cannot_be_sealed_again(library_bundle, runtime):
