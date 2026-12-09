@@ -141,6 +141,8 @@ inputs and independent references for your own library or FMU.
   Run.
 - `seal` refuses a Manifest that names an existing absolute path that is
   neither in the bundle nor a declared file.
+- `seal` and `verify` refuse a declaration that repeats a key in an
+  object. The message gives the JSON Pointer of the object and the key.
 
 ## What the seal closes, and what it does not
 
@@ -243,6 +245,8 @@ The case list names every case explicitly:
   required, and it must be positive and finite.
 - `required` is `true` by default. A case that is not required is
   reported, but does not fail the matrix.
+- A case list that repeats a key in an object is refused before a case
+  starts.
 
 The Process response deadlines are the ones the bundle declares in
 `runs[].participant_timeout_ms`. A participant that stalls with a deadline
