@@ -14,6 +14,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
+from sil import strict_json
 from sil.diagnostics_report import check_finite, check_reasons
 from sil.profile_activation import (
     CLASSES, CORRELATION_REASONS, PHASES, UNATTRIBUTED_REASONS,
@@ -274,12 +275,10 @@ def load_profile_report(path: Path) -> dict[str, Any]:
 def parse_profile_report(text: str, *,
                          source: str = "profile report") -> dict[str, Any]:
     """Parse and validate a profile report; raise ProfileReportError."""
-
-    def reject_constant(name: str) -> None:
-        raise ProfileReportError(f"{source}: JSON contains {name}")
-
     try:
-        document = json.loads(text, parse_constant=reject_constant)
+        document = strict_json.loads(text)
+    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+        raise ProfileReportError(f"{source}: {error}") from error
     except json.JSONDecodeError as error:
         raise ProfileReportError(
             f"{source}: not valid JSON: {error}") from error
