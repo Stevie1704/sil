@@ -301,6 +301,84 @@ def test_seal_refuses_an_undeclared_file_and_an_undeclared_path(
     assert f"library.json names {library_binary.resolve()}" in proc.stderr
 
 
+def library_naming(tmp_path, runtime, library_binary, replaced: str, text: str) -> Path:
+    """A library bundle whose Manifest names `text` where it named the
+    bundle file `replaced`."""
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    manifest = root / "library.json"
+    before = manifest.read_text()
+    old = json.dumps(str(root.resolve() / replaced))
+    assert old in before
+    manifest.write_text(before.replace(old, json.dumps(text)))
+    return root
+
+
+def test_seal_refuses_a_relative_library_path_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary):
+    (tmp_path / "shared").mkdir()
+    shutil.copyfile(library_binary, tmp_path / "shared" / "libfoo.so")
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", "../shared/libfoo.so")
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert "library.json names ../shared/libfoo.so, which resolves outside the bundle" \
+        in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+@pytest.mark.parametrize("text", ["lib/libfoo.so", "sub/../lib/libfoo.so"])
+def test_seal_accepts_a_relative_library_path_inside_the_bundle(
+        tmp_path, runtime, library_binary, text):
+    root = library_naming(tmp_path, runtime, library_binary, "speed_filter.so", text)
+    (root / "lib").mkdir()
+    (root / "sub").mkdir()
+    shutil.copyfile(library_binary, root / "lib" / "libfoo.so")
+    declaration = root / "bundle.json"
+    document = json.loads(declaration.read_text())
+    document["artifacts"]["lib/libfoo.so"] = "target"
+    declaration.write_text(json.dumps(document))
+
+    sealed(runtime, root)
+
+
+def test_seal_refuses_a_relative_command_argument_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary):
+    (tmp_path / "tool.py").write_text("")
+    root = library_naming(tmp_path, runtime, library_binary, "adapter.py", "../tool.py")
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert "library.json names ../tool.py, which resolves outside the bundle" \
+        in proc.stderr
+
+
+def test_seal_accepts_a_relative_path_to_a_declared_file(
+        tmp_path, runtime, library_binary):
+    (tmp_path / "shared").mkdir()
+    shared = tmp_path / "shared" / "libfoo.so"
+    shutil.copyfile(library_binary, shared)
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", "../shared/libfoo.so")
+    declaration = root / "bundle.json"
+    document = json.loads(declaration.read_text())
+    document["dependencies"]["files"].append(str(shared.resolve()))
+    declaration.write_text(json.dumps(document))
+
+    sealed(runtime, root)
+
+
+def test_seal_ignores_a_relative_path_that_names_no_file(
+        tmp_path, runtime, library_binary):
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", "../shared/libfoo.so")
+
+    sealed(runtime, root)
+
+
 def test_seal_refuses_a_manifest_that_repeats_a_key(
         tmp_path, runtime, library_binary):
     # A path in a dropped first definition would not be checked.
