@@ -397,6 +397,35 @@ def test_an_invalid_report_fails(tmp_path, capsys, monkeypatch, change):
     assert (code, out) == (2, "")
 
 
+def test_a_listed_file_that_repeats_a_key_fails(tmp_path, capsys,
+                                                monkeypatch):
+    scopes = capture_dir(tmp_path, "complete")
+    name = "scopes/map.json"
+    data = (scopes.parent / name).read_bytes()
+    _relist(scopes, name, data.replace(
+        b"{", b'{"sil_source_scope_map": 1, ', 1))
+
+    code, out, err = render([scopes], capsys, tmp_path, monkeypatch)
+
+    assert (code, out) == (2, "")
+    assert "'scopes/map.json': object '' repeats key 'sil_source_scope_map'" \
+        in err
+
+
+def test_an_empty_listed_path_fails(tmp_path, capsys, monkeypatch):
+    # The empty path names the capture directory, not a file in it.
+    scopes = capture_dir(tmp_path, "complete")
+    report = json.loads(scopes.read_text())
+    report["artifacts"].append({"role": "x", "path": "", "bytes": 0,
+                                "sha256": "0" * 64})
+    scopes.write_text(json.dumps(report))
+
+    code, out, err = render([scopes], capsys, tmp_path, monkeypatch)
+
+    assert (code, out) == (2, "")
+    assert "'' is not inside the capture directory" in err
+
+
 def test_calls_of_another_capture_fail(tmp_path, capsys, monkeypatch):
     def other(calls):
         return {**calls, "capture_id": "00000000-0000-4000-8000-000000000000"}

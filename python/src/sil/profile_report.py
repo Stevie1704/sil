@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Callable
 
 from sil import strict_json
@@ -23,6 +23,7 @@ from sil.diagnostics_shape import (
     COUNT, FLAG, INTEGER, PROVENANCE_MODES, TEXT, Shape, items, maybe, members,
     one_of, reasoned, shape_errors,
 )
+from sil.relative_path import is_inside
 
 REPORT_KEY = "sil_profile_report"
 SAMPLES_KEY = "sil_profile_cpu_samples"
@@ -400,8 +401,7 @@ def _check_run(run: dict, errors: list[str]) -> None:
 def _check_artifacts(artifacts: list, errors: list[str]) -> None:
     seen: set[str] = set()
     for index, artifact in enumerate(artifacts):
-        path = PurePosixPath(artifact["path"])
-        if path.is_absolute() or ".." in path.parts or not path.parts:
+        if not is_inside(artifact["path"]):
             errors.append(f"artifacts[{index}].path: not a relative path "
                           "inside the profile directory")
         if artifact["path"] in seen:

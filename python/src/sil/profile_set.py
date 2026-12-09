@@ -21,9 +21,10 @@ import json
 import os
 from collections import Counter
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
+from sil import strict_json
 from sil.diagnostics_shape import (
     COUNT, INTEGER, TEXT, Shape, items, maybe, members, shape_errors,
 )
@@ -31,6 +32,7 @@ from sil.profile_activation import CLASSES, CORRELATION_KEY
 from sil.profile_report import (
     SAMPLES_KEY, ProfileReportError, parse_profile_report,
 )
+from sil.relative_path import is_inside
 
 ALLOCATIONS_KEY = "sil_profile_heap_allocations"
 SUPPORTED_VERSION = 1
@@ -149,10 +151,9 @@ def _sidecar(directory: Path, name: str | None, key: str, shape: Shape,
              digests: dict) -> dict | None:
     if name is None:
         return None
-    relative = PurePosixPath(name)
-    if relative.is_absolute() or ".." in relative.parts:
+    if not is_inside(name):
         raise ProfileSetError(f"'{name}' is not inside the profile directory")
-    path = directory / relative
+    path = directory / name
     try:
         data = read_bounded(path, name)
     except OSError as error:
@@ -167,13 +168,10 @@ def _sidecar(directory: Path, name: str | None, key: str, shape: Shape,
         raise ProfileSetError(
             f"'{name}' does not have the size and SHA-256 that profile.json "
             "records: it is not the file of this profile")
-
-    def reject_constant(constant: str) -> None:
-        raise ProfileSetError(f"'{name}' contains {constant}")
-
     try:
-        document = json.loads(data.decode("utf-8"),
-                              parse_constant=reject_constant)
+        document = strict_json.loads(data.decode("utf-8"))
+    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+        raise ProfileSetError(f"'{name}': {error}") from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProfileSetError(f"'{name}' is not valid JSON: {error}") \
             from error

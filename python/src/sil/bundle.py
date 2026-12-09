@@ -55,6 +55,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sil import manifest_json, strict_json
+from sil.relative_path import is_inside
 from sil.compare import ContractError, RecordingError, compare, read_contract
 
 PROG = "sil bundle"
@@ -255,8 +256,7 @@ def _artifacts(value) -> dict[str, str]:
     if not isinstance(value, dict) or not value:
         raise Refusal("artifacts must list every bundle file with its role")
     for name, role in value.items():
-        parts = Path(name).parts
-        if Path(name).is_absolute() or ".." in parts or not parts:
+        if not is_inside(name):
             raise Refusal(f"artifact {name!r} must be a path inside the bundle")
         if name in (DECLARATION, LOCK):
             raise Refusal(f"artifact {name!r} is the bundle's own index")
