@@ -64,8 +64,9 @@ def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,
                     capture_output=True, text=True,
                 )
             except OSError as error:
-                # A runner that cannot start is an environment problem, as
-                # exit 2 is (matrix.py:188).
+                # A runner that cannot start is an environment problem. Exit
+                # 2 is also an environment problem. `_exit_status` in
+                # matrix.py states this rule.
                 err.write(f"sil check: error: cannot start runner "
                           f"{str(runner)!r}: {error.strerror}\n")
                 return EXIT_USAGE
