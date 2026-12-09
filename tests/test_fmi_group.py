@@ -654,6 +654,28 @@ class TestGroupsRejectedBeforeStepping:
         with pytest.raises(ManifestError, match="at least one --instance"):
             participant.on_init(init_line({}, SCHEMAS))
 
+    @pytest.mark.parametrize("name,reason", [
+        ("a/b", "carries a '/'"),
+        ("..", "carries a '.'"),
+    ])
+    def test_an_instance_name_that_is_not_one_path_component(self, name, reason):
+        participant = FmuGroupParticipant(
+            [(name, "x.fmu")], profile=CAN_PROFILE
+        )
+        with pytest.raises(ManifestError, match=re.escape(f"instance {name!r} {reason}")):
+            participant.on_init(init_line({}, SCHEMAS))
+
+    def test_an_absolute_instance_name_creates_no_directory_outside_the_extraction(
+        self, tmp_path
+    ):
+        escape = tmp_path / "escape"
+        participant = FmuGroupParticipant(
+            [(str(escape), "x.fmu")], profile=CAN_PROFILE
+        )
+        with pytest.raises(ManifestError, match="carries a '/'"):
+            participant.on_init(init_line({}, SCHEMAS))
+        assert not escape.exists()
+
     @pytest.mark.parametrize("name", ["absent.fmu", "not-an-archive.fmu"])
     def test_an_unreadable_archive_names_the_instance_that_declared_it(
         self, group, tmp_path, build_dir, name
