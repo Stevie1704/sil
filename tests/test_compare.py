@@ -392,7 +392,29 @@ def test_a_repeated_key_is_refused(tmp_path):
     text = json.dumps(contract({"c": float_channel()}))
     path.write_text(text.replace('"fields": {', '"fields": {"v": "ignore", ', 1))
 
-    with pytest.raises(ContractError, match="repeats key 'v'"):
+    with pytest.raises(ContractError,
+                       match="object '/channels/c/fields' repeats key 'v'"):
+        read_contract(path)
+
+
+def test_a_repeated_top_level_key_is_refused(tmp_path):
+    path = tmp_path / "contract.json"
+    text = json.dumps(contract({"c": float_channel()}))
+    path.write_text(text.replace('{"sil_comparison": 1',
+                                 '{"sil_comparison": 1, "sil_comparison": 1'))
+
+    with pytest.raises(ContractError,
+                       match="object '' repeats key 'sil_comparison'"):
+        read_contract(path)
+
+
+@pytest.mark.parametrize("literal", ["NaN", "1e999"])
+def test_a_non_finite_number_is_refused(tmp_path, literal):
+    path = tmp_path / "contract.json"
+    text = json.dumps(contract({"c": float_channel()}))
+    path.write_text(text.replace('"atol": 0.5', f'"atol": {literal}'))
+
+    with pytest.raises(ContractError, match=f"not JSON: .*{literal}"):
         read_contract(path)
 
 

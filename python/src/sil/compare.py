@@ -46,6 +46,7 @@ from pathlib import Path
 
 from mcap.exceptions import McapError
 
+from sil import strict_json
 from sil._schema_types import INT_RANGES
 from sil.recording import UnknownRecordingFormat, read_records, read_schemas
 from sil.schema import MessageType
@@ -128,11 +129,12 @@ def read_contract(path: str | Path) -> Contract:
         return ContractError(f"contract {str(path)!r} {problem}")
 
     try:
-        document = json.loads(data, object_pairs_hook=_unique_keys)
-    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        document = strict_json.loads(
+            data.decode(json.detect_encoding(data), "surrogatepass"))
+    except strict_json.RepeatedKey as error:
+        raise ContractError(f"contract {str(path)!r}: {error}")
+    except ValueError as error:
         raise refuse(f"is not JSON: {error}")
-    except _RepeatedKey as error:
-        raise refuse(f"repeats key {error.args[0]!r}")
     _object(document, "", _CONTRACT_KEYS, set(), refuse)
     if document["sil_comparison"] != CONTRACT_VERSION:
         raise refuse(
@@ -215,18 +217,6 @@ def _rule(rule, context: str, refuse) -> Tolerance | str:
         f"{context}has rule {rule!r}; a rule is 'exact', 'ignore' or "
         f'{{"atol": ..., "rtol": ...}}'
     )
-
-
-class _RepeatedKey(ValueError):
-    """A JSON object that states one key twice; json keeps only the last."""
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    keys = [key for key, _ in pairs]
-    for key in keys:
-        if keys.count(key) > 1:
-            raise _RepeatedKey(key)
-    return dict(pairs)
 
 
 def _object(value, context: str, required: set, optional: set, refuse) -> dict:

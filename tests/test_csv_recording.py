@@ -376,7 +376,14 @@ class TestMapping:
     def test_duplicate_key_is_rejected(self, tmp_path):
         text = json.dumps(mapping()).replace(
             '"sil_csv_mapping": 1', '"sil_csv_mapping": 1, "sil_csv_mapping": 1')
-        assert "duplicate" in rejected(tmp_path, "t,v\n0,1\n", text)
+        assert "object '' repeats key 'sil_csv_mapping'" in rejected(
+            tmp_path, "t,v\n0,1\n", text)
+
+    def test_nested_duplicate_key_names_its_object(self, tmp_path):
+        text = json.dumps(mapping()).replace(
+            '{"column": "v"}', '{"column": "v", "column": "v"}')
+        assert "object '/channels/0/fields/v' repeats key 'column'" in \
+            rejected(tmp_path, "t,v\n0,1\n", text)
 
     def test_duplicate_channel_is_rejected(self, tmp_path):
         entry = {"channel": "v", "schema": "s.V", "fields": {"v": {"column": "v"}}}

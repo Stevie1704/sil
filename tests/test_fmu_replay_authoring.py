@@ -478,7 +478,17 @@ class TestRejection:
     def test_a_duplicate_key(self, tmp_path, fmu, recording):
         path = tmp_path / "authoring.json"
         path.write_text('{"sil_fmu_replay": 1, "sil_fmu_replay": 1}')
-        with pytest.raises(AuthoringError, match="duplicate key"):
+        with pytest.raises(AuthoringError,
+                           match="object '' repeats key 'sil_fmu_replay'"):
+            author(path, fmu, recording, tmp_path / "manifest.json")
+
+    def test_a_nested_duplicate_key_names_its_object(
+        self, tmp_path, fmu, recording
+    ):
+        path = tmp_path / "authoring.json"
+        path.write_text('{"sil_fmu_replay": 1, "x": [{"k": 1, "k": 2}]}')
+        with pytest.raises(AuthoringError,
+                           match="object '/x/0' repeats key 'k'"):
             author(path, fmu, recording, tmp_path / "manifest.json")
 
 
