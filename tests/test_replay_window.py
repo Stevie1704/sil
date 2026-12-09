@@ -259,7 +259,20 @@ class TestRanges:
 
     def test_a_duplicate_key_is_rejected(self, tmp_path, source):
         text = json.dumps(window())[:-1] + ', "end_ns": 40000000}'
-        assert "duplicate key 'end_ns'" in rejected(tmp_path, source, text)
+        assert "object '' repeats key 'end_ns'" in rejected(
+            tmp_path, source, text)
+
+    def test_a_nested_duplicate_key_names_its_object(self, tmp_path, source):
+        text = json.dumps(window(source_time_fields={"a": []}))
+        text = text.replace('{"a": []}', '{"a": [], "a": []}')
+        assert "object '/source_time_fields' repeats key 'a'" in rejected(
+            tmp_path, source, text)
+
+    @pytest.mark.parametrize("literal", ["NaN", "1e999"])
+    def test_a_non_finite_number_is_rejected(self, tmp_path, source, literal):
+        text = json.dumps(window())[:-1] + f', "max_gap_ns": {literal}}}'
+        message = rejected(tmp_path, source, text)
+        assert "is not valid JSON" in message and literal in message
 
 
 class TestCoverage:
