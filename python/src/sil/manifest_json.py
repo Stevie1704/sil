@@ -29,12 +29,21 @@ def loads(text: str | bytes):
     """The document in `text`; ValueError if the kernel refuses it."""
     if isinstance(text, bytes):
         text = text.decode("utf-8-sig")
-    doc = strict_json.loads(text, parse_int=_parse_int)
+    try:
+        doc = strict_json.loads(text, parse_int=_parse_int)
+    except RepeatedKey:
+        _refuse_lone_surrogate(json.loads(text))
+        raise
+    _refuse_lone_surrogate(doc)
+    return doc
+
+
+def _refuse_lone_surrogate(doc) -> None:
+    # A lone surrogate is reported before a repeated key, as before #421.
     try:
         json.dumps(doc, ensure_ascii=False).encode()
     except UnicodeEncodeError:
         raise LoneSurrogate() from None
-    return doc
 
 
 def _parse_int(text: str):
