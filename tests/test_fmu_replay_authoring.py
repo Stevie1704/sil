@@ -482,6 +482,17 @@ class TestRejection:
                            match="object '' repeats key 'sil_fmu_replay'"):
             author(path, fmu, recording, tmp_path / "manifest.json")
 
+    @pytest.mark.parametrize("literal, shared", [
+        ("NaN", "invalid literal 'NaN'"),
+        ("1e999", "number overflow parsing '1e999'")])
+    def test_a_non_finite_number(self, tmp_path, fmu, recording, literal,
+                                 shared):
+        path = tmp_path / "authoring.json"
+        path.write_text(f'{{"sil_fmu_replay": 1, "x": {literal}}}')
+        with pytest.raises(AuthoringError) as raised:
+            author(path, fmu, recording, tmp_path / "manifest.json")
+        assert str(raised.value).endswith(f"{str(path)!r}: {shared}")
+
     def test_a_nested_duplicate_key_names_its_object(
         self, tmp_path, fmu, recording
     ):

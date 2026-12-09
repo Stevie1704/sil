@@ -96,7 +96,7 @@ def read_cases(path: Path) -> tuple[Case, ...]:
         doc = strict_json.loads(path.read_bytes())
     except OSError as error:
         raise Refusal(f"cannot read the case list {path}: {error.strerror}")
-    except strict_json.RepeatedKey as error:
+    except strict_json.StrictViolation as error:
         raise Refusal(f"{path}: {error}")
     except ValueError as error:
         raise Refusal(f"{path} is not JSON: {error}")

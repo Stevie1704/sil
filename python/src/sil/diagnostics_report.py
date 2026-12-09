@@ -79,7 +79,7 @@ def parse_report(text: str, *, source: str = "report") -> dict[str, Any]:
     """Parse and validate either report type; raise ReportError if invalid."""
     try:
         document = strict_json.loads(text)
-    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+    except strict_json.StrictViolation as error:
         raise ReportError(f"{source}: {error}") from error
     except json.JSONDecodeError as error:
         raise ReportError(f"{source}: not valid JSON: {error}") from error

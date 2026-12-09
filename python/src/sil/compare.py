@@ -131,8 +131,8 @@ def read_contract(path: str | Path) -> Contract:
     try:
         document = strict_json.loads(
             data.decode(json.detect_encoding(data), "surrogatepass"))
-    except strict_json.RepeatedKey as error:
-        raise ContractError(f"contract {str(path)!r}: {error}")
+    except strict_json.StrictViolation as error:
+        raise refuse(f"is not valid: {error}")
     except ValueError as error:
         raise refuse(f"is not JSON: {error}")
     _object(document, "", _CONTRACT_KEYS, set(), refuse)

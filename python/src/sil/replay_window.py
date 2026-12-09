@@ -153,7 +153,7 @@ def _parse_window(data: bytes, path: Path) -> _Window:
     try:
         doc = strict_json.loads(data.decode("utf-8"))
         return _window(doc)
-    except (WindowError, strict_json.RepeatedKey) as e:
+    except (WindowError, strict_json.StrictViolation) as e:
         raise WindowError(f"window {str(path)!r}: {e}") from None
     except ValueError as e:
         raise WindowError(f"window {str(path)!r} is not valid JSON: {e}") from e

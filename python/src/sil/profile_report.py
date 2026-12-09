@@ -278,7 +278,7 @@ def parse_profile_report(text: str, *,
     """Parse and validate a profile report; raise ProfileReportError."""
     try:
         document = strict_json.loads(text)
-    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+    except strict_json.StrictViolation as error:
         raise ProfileReportError(f"{source}: {error}") from error
     except json.JSONDecodeError as error:
         raise ProfileReportError(

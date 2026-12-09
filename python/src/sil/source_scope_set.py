@@ -117,7 +117,7 @@ CALLS = members({
 def _json(data: bytes, name: str) -> Any:
     try:
         return strict_json.loads(data.decode("utf-8"))
-    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+    except strict_json.StrictViolation as error:
         raise ProfileSetError(f"'{name}': {error}") from error
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ProfileSetError(f"'{name}' is not valid JSON: {error}") from error

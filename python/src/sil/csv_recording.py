@@ -245,7 +245,7 @@ def _sha256(data: bytes) -> str:
 def _parse_mapping(data: bytes, path: Path) -> _Mapping:
     try:
         doc = strict_json.loads(data.decode("utf-8"), parse_float=Decimal)
-    except strict_json.RepeatedKey as e:
+    except strict_json.StrictViolation as e:
         raise ConversionError(f"mapping {str(path)!r}: {e}") from None
     except ValueError as e:  # also a number past Python's digit limit
         raise ConversionError(f"mapping {str(path)!r} is not valid JSON: {e}") from e

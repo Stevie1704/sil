@@ -170,7 +170,7 @@ def _sidecar(directory: Path, name: str | None, key: str, shape: Shape,
             "records: it is not the file of this profile")
     try:
         document = strict_json.loads(data.decode("utf-8"))
-    except (strict_json.RepeatedKey, strict_json.NonFiniteNumber) as error:
+    except strict_json.StrictViolation as error:
         raise ProfileSetError(f"'{name}': {error}") from error
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ProfileSetError(f"'{name}' is not valid JSON: {error}") \

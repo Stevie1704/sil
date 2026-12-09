@@ -54,7 +54,7 @@ def load(data: bytes, path: Path, role: str):
     key and no NaN."""
     try:
         return strict_json.loads(data.decode("utf-8"))
-    except strict_json.RepeatedKey as e:
+    except strict_json.StrictViolation as e:
         raise AuthoringError(f"{role} {str(path)!r}: {e}") from None
     except ValueError as e:
         raise AuthoringError(

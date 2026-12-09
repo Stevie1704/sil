@@ -12,7 +12,12 @@ import json
 import math
 
 
-class RepeatedKey(ValueError):
+class StrictViolation(ValueError):
+    """The document breaks a rule that `json.loads` does not check. Its
+    message is the same in every tool that reads the document."""
+
+
+class RepeatedKey(StrictViolation):
     """An object repeats a key. Each item of `repeats` is (object path, key).
     """
 
@@ -22,7 +27,7 @@ class RepeatedKey(ValueError):
                                    f"'{key}'" for path, key in repeats))
 
 
-class NonFiniteNumber(ValueError):
+class NonFiniteNumber(StrictViolation):
     """A number is `NaN`, an infinity, or overflows to an infinity."""
 
 
@@ -35,7 +40,8 @@ def pointer(tokens: tuple) -> str:
 def loads(text: str, *, parse_float=None, parse_int=None):
     """The document in `text`.
 
-    Raises RepeatedKey or NonFiniteNumber, or the ValueError of `json.loads`.
+    Raises a StrictViolation (RepeatedKey or NonFiniteNumber), or the
+    ValueError of `json.loads`.
     `parse_float` and `parse_int` work as in `json.loads`; a non-float value
     they return is not checked for finiteness.
     """

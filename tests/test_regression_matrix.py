@@ -269,7 +269,7 @@ def test_an_interrupted_matrix_terminates_its_run_process_trees(
     ("no lock", [{"name": "a", "expect_lock": None}], "expect_lock"),
     ("bad name", [{"name": "../a"}], "must be letters"),
     ("infinite guard", [{"name": "a", "timeout_s": 1e999}],
-     "invalid literal 'Infinity'"),
+     "cases.json: invalid literal 'Infinity'"),
 ])
 def test_a_malformed_case_list_is_refused(bundles, runtime, tmp_path,
                                           problem, cases, expected):

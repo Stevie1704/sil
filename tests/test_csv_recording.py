@@ -474,7 +474,8 @@ class TestMapping:
             "channel": "v", "schema": "s.V",
             "fields": {"v": {"column": "v", "scale": 1}}}]))
         text = text.replace('"scale": 1', f'"scale": {literal}')
-        assert literal in rejected(tmp_path, "t,v\n0,1\n", text)
+        assert f"mapping.json': invalid literal '{literal}'" in rejected(
+            tmp_path, "t,v\n0,1\n", text)
 
     def test_unsupported_version_is_rejected(self, tmp_path):
         doc = mapping()

@@ -414,8 +414,12 @@ def test_a_non_finite_number_is_refused(tmp_path, literal):
     text = json.dumps(contract({"c": float_channel()}))
     path.write_text(text.replace('"atol": 0.5', f'"atol": {literal}'))
 
-    with pytest.raises(ContractError, match=f"not JSON: .*{literal}"):
+    shared = {"NaN": "invalid literal 'NaN'",
+              "1e999": "number overflow parsing '1e999'"}[literal]
+    with pytest.raises(ContractError) as raised:
         read_contract(path)
+    assert str(raised.value) == f"contract {str(path)!r} is not valid: {shared}"
+
 
 
 def test_an_unreadable_contract_is_refused(tmp_path):

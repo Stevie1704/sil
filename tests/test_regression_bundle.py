@@ -428,6 +428,24 @@ def test_seal_refuses_a_declaration_that_repeats_a_key(
     assert not (root / "bundle.lock.json").exists()
 
 
+@pytest.mark.parametrize("literal, shared", [
+    ("NaN", "invalid literal 'NaN'"),
+    ("1e999", "number overflow parsing '1e999'")])
+def test_seal_refuses_a_declaration_with_a_non_finite_number(
+        tmp_path, runtime, library_binary, literal, shared):
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    declaration = root / "bundle.json"
+    declaration.write_text(declaration.read_text().replace(
+        "{", f'{{"x": {literal}, ', 1))
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert f"bundle.json: {shared}" in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
 @pytest.mark.parametrize("where", sorted(REPEATS))
 def test_verify_refuses_a_sealed_declaration_that_repeats_a_key(
         library_bundle, runtime, where):

@@ -268,11 +268,15 @@ class TestRanges:
         assert "object '/source_time_fields' repeats key 'a'" in rejected(
             tmp_path, source, text)
 
-    @pytest.mark.parametrize("literal", ["NaN", "1e999"])
-    def test_a_non_finite_number_is_rejected(self, tmp_path, source, literal):
+    @pytest.mark.parametrize("literal, shared", [
+        ("NaN", "invalid literal 'NaN'"),
+        ("1e999", "number overflow parsing '1e999'")])
+    def test_a_non_finite_number_is_rejected(self, tmp_path, source, literal,
+                                             shared):
         text = json.dumps(window())[:-1] + f', "max_gap_ns": {literal}}}'
-        message = rejected(tmp_path, source, text)
-        assert "is not valid JSON" in message and literal in message
+        path = tmp_path / "window.json"
+        assert rejected(tmp_path, source, text) == \
+            f"window {str(path)!r}: {shared}"
 
 
 class TestCoverage:

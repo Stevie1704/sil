@@ -164,7 +164,7 @@ def read_declaration(root: Path) -> Declaration:
         doc = strict_json.loads(path.read_bytes())
     except OSError as error:
         raise Refusal(f"cannot read the declaration {path}: {error.strerror}")
-    except strict_json.RepeatedKey as error:
+    except strict_json.StrictViolation as error:
         raise Refusal(f"{path}: {error}")
     except ValueError as error:
         raise Refusal(f"{path} is not JSON: {error}")
