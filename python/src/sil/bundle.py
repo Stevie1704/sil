@@ -439,13 +439,8 @@ def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
         except ValueError as error:
             raise Refusal(f"Manifest {run.manifest} is not JSON: {error}")
         for text in _strings_in(doc):
-            if "/" not in text:
-                continue
-            named = manifest.parent / text
-            if not named.exists():
-                continue
-            path = named.resolve()
-            if path.is_relative_to(root):
+            path = _outside_path(text, manifest.parent, root)
+            if path is None:
                 continue
             if text.startswith("/"):
                 if text not in allowed:
@@ -454,6 +449,18 @@ def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
                 problems.append(
                     f"{run.manifest} names {text}, which resolves outside the bundle")
     return problems
+
+
+def _outside_path(text: str, base: Path, root: Path) -> Path | None:
+    """The existing file outside `root` that `text` names from `base`, or
+    None when `text` names no path, no file, or a file inside `root`."""
+    if "/" not in text:
+        return None
+    named = base / text
+    if not named.exists():
+        return None
+    path = named.resolve()
+    return None if path.is_relative_to(root) else path
 
 
 def _strings_in(value):
