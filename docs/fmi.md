@@ -24,8 +24,8 @@ see [FMI 2.0 co-simulation profile](#fmi-20-co-simulation-profile).
 
 The importer sets no limit on the total size or the member count of an
 archive it extracts. FMI 3.0 sets no such limit either: section 2.5 of the
-standard lists the archive's required structure and no size bound. The
-repository has no value that fits an archive. The Run working directory is the
+standard lists the archive's required structure and no size bound. No limit
+in this repository applies to an FMU archive. The Run working directory is the
 limit. A Run that fills its disk fails.
 
 The FMU path is just a command argument, so it is part of the hashed Manifest:
