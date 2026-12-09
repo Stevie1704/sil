@@ -9,8 +9,9 @@ a document means.
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
+
+from sil import strict_json
 
 
 class AuthoringError(ValueError):
@@ -52,28 +53,13 @@ def load(data: bytes, path: Path, role: str):
     """The JSON value the `role` document at `path` holds, with no duplicate
     key and no NaN."""
     try:
-        return json.loads(data.decode("utf-8"),
-                          parse_constant=_non_finite_literal,
-                          object_pairs_hook=_unique_keys)
-    except AuthoringError as e:
+        return strict_json.loads(data.decode("utf-8"))
+    except strict_json.RepeatedKey as e:
         raise AuthoringError(f"{role} {str(path)!r}: {e}") from None
     except ValueError as e:
         raise AuthoringError(
             f"{role} {str(path)!r} is not valid JSON: {e}"
         ) from e
-
-
-def _non_finite_literal(literal: str):
-    raise AuthoringError(f"{literal} is not a finite number")
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    doc: dict = {}
-    for key, value in pairs:
-        if key in doc:
-            raise AuthoringError(f"duplicate key {key!r}")
-        doc[key] = value
-    return doc
 
 
 def exact_object(value, context: str, keys: set[str]) -> dict:

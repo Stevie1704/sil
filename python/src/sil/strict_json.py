@@ -39,7 +39,7 @@ def loads(text: str, *, parse_float=None, parse_int=None):
     `parse_float` and `parse_int` work as in `json.loads`; a non-float value
     they return is not checked for finiteness.
     """
-    repeated = _RepeatedKeys()
+    repeated = _RepeatRecorder()
     doc = json.loads(text, parse_float=_finite_float(parse_float or float),
                      parse_int=_finite_int(parse_int or int),
                      parse_constant=_reject_constant,
@@ -74,7 +74,7 @@ def _reject_constant(text: str):
     raise NonFiniteNumber(f"invalid literal '{text}'")
 
 
-class _RepeatedKeys:
+class _RepeatRecorder:
     """`object_pairs_hook` that keeps the last value of a repeated key, as the
     kernel's JSON parser does, and records each repeat."""
 
