@@ -54,7 +54,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from sil import manifest_json
+from sil import manifest_json, strict_json
 from sil.compare import ContractError, RecordingError, compare, read_contract
 
 PROG = "sil bundle"
@@ -160,9 +160,11 @@ class Declaration:
 def read_declaration(root: Path) -> Declaration:
     path = root / DECLARATION
     try:
-        doc = json.loads(path.read_bytes())
+        doc = strict_json.loads(path.read_bytes())
     except OSError as error:
         raise Refusal(f"cannot read the declaration {path}: {error.strerror}")
+    except strict_json.RepeatedKey as error:
+        raise Refusal(f"{path}: {error}")
     except ValueError as error:
         raise Refusal(f"{path} is not JSON: {error}")
     doc = _object(doc, DECLARATION,
