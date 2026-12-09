@@ -1,29 +1,46 @@
 #!/usr/bin/env python3
-"""Determinism gate over every checked-in reference manifest.
+"""Determinism gate over the reference manifests of the examples it lists.
 
 The milestone exit criterion is that a Run recorded twice produces a
-bit-identical MCAP. `sil.check` proves that for one manifest; this proves it
-for the reference pipeline, both variants of the ACC example, the FMU import
-example, the CSV replay example, the recorded-data FMU example, the
-shared-library example, its replay window, its port binding, and the Native
-ADAS reference application, so no example is left to be checked when someone remembers.
+bit-identical MCAP. For each manifest below, the gate calls `sil.check`.
+`sil.check` records the Run twice and compares the two Recordings byte for byte.
 
-Run from the repository root with `python/src` on PYTHONPATH.
+Checked by this gate, in order:
+
+- The ACC example (`sil.examples.acc`), in two variants: the base Manifest and
+  the one with delayed sensing.
+- `examples/fmu`: the FMU import example.
+- `examples/csv`: the CSV replay example.
+- `examples/fmu-replay`: the recorded-data FMU example.
+- `examples/library`: the shared-library example, its replay window, and its
+  port binding (`gap_monitor`).
+- `examples/adas-reference`: the Native ADAS reference application.
+
+Not checked by this gate:
+
+- The reference pipeline in `tests/test_determinism.py`. Its two-Run test is
+  `test_two_runs_are_bit_identical[full_pipeline]`.
+- `examples/fmu-numeric`. `tests/test_example_fmu_numeric.py::test_authored_twice_and_run_twice_it_is_the_same_run`
+  compares two Runs.
+- `examples/fmu-array`. `tests/test_fmi_arrays.py::TestRecordedInputRun::test_each_manifest_records_identical_bytes_twice`
+  compares two Runs.
+- `examples/fmu-coupling`. `tests/test_fmu_coupling.py::TestRun::test_a_delayed_feedback_loop_runs_as_its_plan_states`
+  compares two Runs of `feedback.json`. The ACC multi-rate proof
+  (`proofs/acc-fmi/multirate-bundle.sh`) also compares two Runs of each of its
+  seven Rows. That proof runs in CI on Linux x86-64 only.
+
+Run from the repository root with `python/src` on PYTHONPATH. The gate reads
+`build/sil-run` and the example libraries in `build/`.
 """
 
 import importlib.util
-import sys
 from pathlib import Path
 
-sys.path.insert(0, "tests")
-
-from test_determinism import full_pipeline_manifest  # noqa: E402
-
-from sil.check import check  # noqa: E402
-from sil.csv_recording import convert  # noqa: E402
-from sil.fmi.authoring import author  # noqa: E402
-from sil.manifest import ManifestRef  # noqa: E402
-from sil.replay_window import prepare  # noqa: E402
+from sil.check import check
+from sil.csv_recording import convert
+from sil.fmi.authoring import author
+from sil.manifest import ManifestRef
+from sil.replay_window import prepare
 
 
 def load(name: str, path: str):
@@ -71,7 +88,6 @@ def main() -> int:
     adas_inputs = build / "adas-reference-inputs"
     adas_prepare.prepare(adas_inputs)
     references = [
-        full_pipeline_manifest(build),
         acc.acc_manifest().write(build / "acc.json"),
         acc.acc_manifest(delayed_sensing=True).write(build / "acc-delayed.json"),
         fmu.fmu_manifest().write(build / "fmu.json"),
