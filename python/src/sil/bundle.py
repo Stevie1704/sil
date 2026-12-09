@@ -422,7 +422,10 @@ def _excluded(declaration: Declaration) -> list[str]:
 
 
 def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
-    """Absolute paths a Manifest names that the bundle does not account for."""
+    """Paths a Manifest names that the bundle does not account for.
+
+    A string names a path by the kernel rule: it is absolute or contains
+    `/`. A relative path resolves against the directory of its Manifest."""
     allowed = set(declaration.files)
     problems = []
     for run in declaration.runs:
@@ -434,11 +437,20 @@ def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
         except ValueError as error:
             raise Refusal(f"Manifest {run.manifest} is not JSON: {error}")
         for text in _strings_in(doc):
-            if not text.startswith("/") or not Path(text).exists():
+            if "/" not in text:
                 continue
-            path = Path(text).resolve()
-            if not path.is_relative_to(root) and text not in allowed:
-                problems.append(f"{run.manifest} names {text}")
+            named = manifest.parent / text
+            if not named.exists():
+                continue
+            path = named.resolve()
+            if path.is_relative_to(root):
+                continue
+            if text.startswith("/"):
+                if text not in allowed:
+                    problems.append(f"{run.manifest} names {text}")
+            elif str(path) not in allowed:
+                problems.append(
+                    f"{run.manifest} names {text}, which resolves outside the bundle")
     return problems
 
 
