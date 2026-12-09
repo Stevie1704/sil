@@ -330,6 +330,26 @@ def test_seal_refuses_a_relative_library_path_that_leaves_the_bundle(
     assert not (root / "bundle.lock.json").exists()
 
 
+def test_seal_refuses_a_library_key_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary):
+    # The Manifest of the #423 acceptance, written by hand. Seal reads every
+    # string of the Manifest, so the key need not be one the kernel knows.
+    (tmp_path / "shared").mkdir()
+    shutil.copyfile(library_binary, tmp_path / "shared" / "libfoo.so")
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    manifest = root / "library.json"
+    manifest.write_text(manifest.read_text().replace(
+        "{", '{"library": "../shared/libfoo.so", ', 1))
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert "library.json names ../shared/libfoo.so, which resolves outside the bundle" \
+        in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
 @pytest.mark.parametrize("text", ["lib/libfoo.so", "sub/../lib/libfoo.so"])
 def test_seal_accepts_a_relative_library_path_inside_the_bundle(
         tmp_path, runtime, library_binary, text):
