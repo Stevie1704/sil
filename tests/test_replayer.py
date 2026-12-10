@@ -9,7 +9,6 @@ import hashlib
 import sys
 from collections import defaultdict
 
-import pytest
 
 from conftest import COMPAT_ROUTE_CAPACITY, ROOT
 from test_run_boundary import ARRAY_SCHEMAS, ARRAY_TYPES, TYPES, read_mcap, sums
