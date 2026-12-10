@@ -885,7 +885,7 @@ void ProcessParticipant::reject_unrequested_output() {
   int ready;
   do ready = poll(&descriptor, 1, 0);
   while (ready < 0 && errno == EINTR);
-  if (ready < 0) throw system_call_failure("poll failed", errno);
+  if (ready < 0) throw system_call_failure("poll", errno);
   // End of file sets only POLLHUP on Linux; the next request finds that exit.
   if (ready == 0 || (descriptor.revents & POLLIN) == 0) return;
   char byte;
@@ -1006,7 +1006,7 @@ std::string ProcessParticipant::read_line(
       if (run_interrupted()) throw RunError(run_interrupt_message());
       continue;
     }
-    if (n < 0) throw system_call_failure("cannot read stdout", errno);
+    if (n < 0) throw system_call_failure("read stdout", errno);
     if (n == 0) throw unexpected_exit();
     append_checked(buf, size_t(n));
   }
@@ -1055,7 +1055,7 @@ void ProcessParticipant::wait_for(
     const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
     // The top of the loop decides between a timeout and another wait.
     if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
-    if (ready < 0) throw system_call_failure("poll failed", errno);
+    if (ready < 0) throw system_call_failure("poll", errno);
     if (descriptors[1].revents != 0) drain_stderr();
     if (descriptors[0].revents != 0) return;
   }
@@ -1108,10 +1108,10 @@ ParticipantRunError ProcessParticipant::failure(
 }
 
 ParticipantRunError ProcessParticipant::system_call_failure(
-    const std::string &action, int error) {
-  return failure(FailureCategory::Run, "participant '" + name_ + "': " +
-                                           action + step_context() + ": " +
-                                           std::strerror(error));
+    const std::string &call, int error) {
+  return failure(FailureCategory::Run,
+                 "participant '" + name_ + "': " + call + " failed" +
+                     step_context() + ": " + std::strerror(error));
 }
 
 ParticipantRunError ProcessParticipant::unexpected_exit() {

@@ -119,8 +119,9 @@ class ProcessParticipant {
   // ended. Every "exited unexpectedly" diagnostic is made here.
   ParticipantRunError unexpected_exit();
   // A failed system call on this Participant's pipes, with its system error.
-  // The child may still run, so this is a Run failure, not an exit.
-  ParticipantRunError system_call_failure(const std::string &action, int error);
+  // `call` names the call, for example "poll" or "read stdout". The child may
+  // still run, so this is a Run failure, not an exit.
+  ParticipantRunError system_call_failure(const std::string &call, int error);
   // "Step <i> at virtual time <t> ns" for the last Step sent. Only valid
   // after the first Step.
   std::string last_step() const;

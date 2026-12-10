@@ -391,7 +391,7 @@ def test_stdout_read_failure_names_the_step_and_the_errno_text(
     assert proc.returncode == 1, proc.stderr
     report = json.loads(report_path.read_text())
     assert report["message"] == (
-        "participant 'controller': cannot read stdout during Step 1 at "
+        "participant 'controller': read stdout failed during Step 1 at "
         "virtual time 10000000 ns: Bad file descriptor")
     assert report["category"] == "run"
     assert report["participant"] == "controller"
