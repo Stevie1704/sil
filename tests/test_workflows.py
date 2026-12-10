@@ -46,3 +46,81 @@ def test_every_workflow_job_has_a_time_limit(path: Path):
     workflow = path.read_text()
     assert jobs(workflow), f"{path.name} has no jobs"
     assert jobs_without_timeout(workflow) == []
+
+
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+
+
+def floating_runner_labels(workflow: str) -> dict[str, str]:
+    """Jobs whose `runs-on` is missing or names a moving `-latest` image."""
+    found = {}
+    for name, job in jobs(workflow).items():
+        match = re.search(r"^    runs-on: (\S+)$", job, flags=re.MULTILINE)
+        label = match.group(1) if match else "<none>"
+        if label == "<none>" or label.endswith("-latest"):
+            found[name] = label
+    return found
+
+
+def test_a_floating_runner_label_is_found():
+    fixture = FIXTURE.replace("ubuntu-24.04", "ubuntu-latest", 1)
+    assert floating_runner_labels(fixture) == {"bounded": "ubuntu-latest"}
+
+
+def test_every_ci_job_names_a_pinned_runner_image():
+    # ubuntu-latest moved to 26.04 and changed the interpreter with no commit
+    # here (#439).
+    assert floating_runner_labels(CI.read_text()) == {}
+
+
+DEV_LOCK = "python/requirements-dev.lock"
+
+
+def dev_extra() -> list[str]:
+    pyproject = (ROOT / "python" / "pyproject.toml").read_text()
+    match = re.search(r"^dev = \[(.*?)\]$", pyproject, flags=re.MULTILINE | re.DOTALL)
+    assert match, "python/pyproject.toml has no dev extra"
+    return re.findall(r'"([^"]+)"', match.group(1))
+
+
+def locked_pins() -> dict[str, str]:
+    lock = (ROOT / DEV_LOCK).read_text()
+    return dict(re.findall(r"^([a-z0-9-]+)==(\S+)", lock, flags=re.MULTILINE))
+
+
+def test_the_dev_lock_pins_every_dev_requirement():
+    pins = locked_pins()
+    for requirement in dev_extra():
+        name = re.match(r"[A-Za-z0-9_.-]+", requirement).group(0).lower()
+        assert name in pins, f"{DEV_LOCK} does not pin {name}"
+        exact = re.fullmatch(r"[A-Za-z0-9_.-]+==(\S+)", requirement)
+        if exact:
+            assert pins[name] == exact.group(1), f"{DEV_LOCK} disagrees on {name}"
+
+
+def test_the_gating_installs_use_the_dev_lock():
+    constraint = f"--constraint {DEV_LOCK}"
+    makefile = (ROOT / "Makefile").read_text()
+    assert re.search(rf'^\tuv pip install .*{constraint} -e "python/\[dev\]"$',
+                     makefile, flags=re.MULTILINE)
+    ci = jobs(CI.read_text())
+    assert constraint in ci["test"]
+    # test-arm64 and test-macos install with `make venv`.
+    assert "run: make venv" in ci["test-arm64"]
+
+
+def test_ci_tests_the_python_floor_and_the_newest_python():
+    job = jobs(CI.read_text())["python-versions"]
+    assert re.search(r"^    timeout-minutes: 40$", job, flags=re.MULTILINE)
+    assert re.search(r"^    runs-on: ubuntu-24.04$", job, flags=re.MULTILINE)
+    # floor: bookworm's python3 (3.11.2) at the libc level that SUPPORT.md names.
+    assert re.search(r"- leg: floor\n\s+container: debian:bookworm\n", job)
+    assert "uv venv --python /usr/bin/python3 .venv" in job
+    # latest: the newest CPython that uv offers, without the lock.
+    assert re.search(r"- leg: latest\n\s+container: ''\n", job)
+    latest = re.search(r"if: matrix.leg == 'latest'\n(.*?)\n\n", job, flags=re.DOTALL)
+    assert latest and "uv venv --managed-python --python 3 .venv" in latest.group(1)
+    assert DEV_LOCK not in latest.group(1)
+    assert "make build" in job and "ctest --test-dir build" in job
+    assert re.search(r"pytest tests/ .*--ignore=tests/test_container.py", job,
+                     flags=re.DOTALL)

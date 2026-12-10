@@ -28,9 +28,11 @@ help: ## Show this help
 # Environment ------------------------------------------------------------------
 .PHONY: venv
 venv: $(PYTHON) ## Create the venv and install the Python package (with dev deps)
+# The dev lock fixes the versions that the gating CI jobs test with. See
+# CONTRIBUTING.md for the command that updates it.
 $(PYTHON):
 	uv venv .venv
-	uv pip install -p $(PYTHON) -e "python/[dev]"
+	uv pip install -p $(PYTHON) --constraint python/requirements-dev.lock -e "python/[dev]"
 
 # Build ------------------------------------------------------------------------
 $(BUILD_DIR)/CMakeCache.txt:
