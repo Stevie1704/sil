@@ -168,7 +168,8 @@ def test_the_run_keeps_its_command_and_environment(tools, exports,
     arguments = record["record"]
     assert arguments[:arguments.index("-o")] == [
         "-e", "cpu-clock:u", "-F", "999", "-k", "monotonic",
-        "--call-graph", "dwarf,8192", "--buildid-mmap", "-N", "-q", "--control",
+        "--call-graph", "dwarf,8192", "--user-callchains", "--buildid-mmap",
+        "-N", "-q", "--control",
         f"fifo:{os.path.realpath(tmp_path)}/prof/cpu/.control"]
     workload = arguments[arguments.index("--") + 1:]
     assert Path(workload[0]).name == "sil-diagnostics-launcher"
