@@ -14,6 +14,7 @@ behavior, and CAN semantics live at the edge.
 | `kernel/src/` | Loads and prepares a Manifest, schedules Tasks and Steps, routes Messages, and writes Recordings. `sil-run` is the execution entry point. |
 | `include/sil/` | C ABI for Native participants and binary layouts shared with Process participants and the Clock shim. `source_scope.h` is the separate, opt-in source API of [source scopes](proposals/native-source-scopes.md); it is not part of the Native participant ABI. |
 | `source_scope/` | `libsil_source_scope.so.1`, the observer that an instrumented Native library links (Linux only). It is dormant except in the runner of a `sil profile --collector scopes` capture, where it fills the preallocated `scopes/events.bin`. The kernel has no symbol or include of it ([ADR 0007](adr/0007-source-owned-native-scope-observer.md)). |
+| `step_client/` | `libsil_step_client.a`, the child side of the [Step protocol](step-protocol.md#step-client-for-c-and-c) for C and C++ Process participants, with its header `include/sil/step_client.h`. A development artifact of the native archive: the kernel does not link it, and the runtime image does not build it. |
 | `shim/` | Preloaded Clock shim that reads the kernel-provided Virtual time. Its test probe lives in `tests/fixtures/`. |
 | `python/src/sil/` | Manifest authoring and validation, Participant templates, schema codecs, Process participant support, test helpers, recording conversion, comparison, regression tooling, diagnostics orchestration with its summaries and offline HTML reports (inline page assets in `report_assets/`), and CPU and heap profiling around perf and Heaptrack with its offline summary and HTML report (`profile_*.py`, [contract](profile-report.md)). Source-scope capture (`profile_scopes.py`) and its modules (`source_scope_*.py`, [contract](proposals/native-source-scopes.md)): the scope map extractor (`source_scope_map.py`), the decoder with identity checks, pairing and join (`source_scope_decode.py`), the `map.json`, `calls.json` and `scopes.json` documents (`source_scope_report.py`), and for `sil profile render` the checked reader (`source_scope_set.py`), the terminal view (`source_scope_summary.py`) and the HTML view (`source_scope_html.py`). |
 | `python/src/sil/visualization/` | Tool-independent interfaces to external visualization tools ([spec #345](https://github.com/Stevie1704/sil/issues/345)): the `sil_visualization_json` interchange profile (`interchange.py`), the finalized-source reader with whole-source `record_index` (`source.py`), the [visualization export](visualization.md) (`export.py`), navigation (`navigation.py`), the headless playback controller (`playback.py`) and `sil playback serve` (`serve.py`). Tool adapters live in `adapters/`: only `adapters/foxglove.py` imports the optional Foxglove SDK (`sil[foxglove]`). No kernel dependency. |
@@ -59,7 +60,8 @@ with that example.
 
 The root `CMakeLists.txt` owns project configuration, dependencies, and
 composition. Target definitions live in `kernel/CMakeLists.txt`,
-`shim/CMakeLists.txt`, `tests/CMakeLists.txt`, and `examples/CMakeLists.txt`.
+`shim/CMakeLists.txt`, `step_client/CMakeLists.txt`, `tests/CMakeLists.txt`,
+and `examples/CMakeLists.txt`.
 Runtime installation rules live with their targets; shared headers, tools,
 metadata, and notices are installed by `cmake/install.cmake`.
 

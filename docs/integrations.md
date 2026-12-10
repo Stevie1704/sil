@@ -13,7 +13,7 @@ kinds of Participant connect to the kernel, read
 | Several FMUs that exchange values | One Process participant per FMU, coupled through Channels | [Coupling and substituting FMUs](fmu-coupling.md) |
 | A C library with its own init and step API | A Process participant with a generated adapter | [Shared-library participants](library.md) |
 | A C application that you build against SiL | A Native participant through the C ABI | [Native ADAS reference application](adas-reference.md), [Native participant alternative](library.md#native-participant-alternative) |
-| An executable in any language | A Process participant that speaks the Step protocol | [Step protocol](step-protocol.md), [Start a Participant](running.md#start-a-participant) |
+| An executable in any language | A Process participant that speaks the Step protocol; C and C++ link the [Step client](step-protocol.md#step-client-for-c-and-c) | [Step protocol](step-protocol.md), [Start a Participant](running.md#start-a-participant) |
 | Recorded data as timestamped CSV | A Replay participant, after `sil recording csv` | [Recorded input and FMU replay](recorded-input.md) |
 | A Recording of an earlier Run | A Replay participant, optionally for a window after a warm-up | [Replay](replay.md) |
 
