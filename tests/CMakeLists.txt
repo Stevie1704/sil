@@ -338,7 +338,7 @@ if(TARGET sil_step_client)
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
   set(STEP_CLIENT_FIXTURES sil_step_client_test)
   foreach(fixture array_source burst_array_source multi_channel_burst_source
-      array_echo reject_at_init)
+      array_echo reject_at_init protocol_fault)
     add_executable(step_client_${fixture}
       fixtures/participants/step_client_${fixture}.c)
     list(APPEND STEP_CLIENT_FIXTURES step_client_${fixture})

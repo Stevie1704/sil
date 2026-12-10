@@ -6,9 +6,13 @@
  * Payloads are raw bytes: overlay the struct that `silschema` generates for
  * the Channel's Schema. The client does not decode Schema fields.
  *
- * This version speaks protocol 1 with inline payloads only. It answers an
- * `init` line that declares a Channel with `transport: "shm"` with `fail`,
- * which the kernel reports as a Manifest error (exit 2).
+ * The client also carries Channels with `transport: "shm"`. It maps each
+ * Arena at `init`, answers `ready` with protocol 2 when the `init` offers 2
+ * (else 1), and strides the slots by `16 + shm_capacity`. The participant
+ * does not see the transport: an Arena input has the same `data` and `size`
+ * as an inline one, and `sil_step_publish` fills the Arena slots first, then
+ * falls back to inline. A stale or over-capacity Arena input answers the
+ * Step with `fail` (a Run failure).
  *
  * Link the static library `sil_step_client`. The client writes only protocol
  * lines to its output stream. Write logs and debug output to stderr.
@@ -81,8 +85,9 @@ typedef struct sil_step_callbacks {
 int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks);
 
 /* Append one output Message of the current Step. The client copies the bytes
- * and keeps the order of the calls. Returns 0, or -1 when no Step is active or
- * memory is not available. */
+ * and keeps the order of the calls. Returns 0, or -1 when no Step is active,
+ * memory is not available, or the payload is larger than the Channel's Arena
+ * slot (then the reason is set). */
 int sil_step_publish(sil_step_client *client, const char *channel,
                      const void *data, size_t size);
 

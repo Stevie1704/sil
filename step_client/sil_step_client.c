@@ -1,16 +1,24 @@
 /* The child side of the Step protocol for C and C++ Process participants
  * (include/sil/step_client.h, docs/step-protocol.md).
  *
- * It mirrors the Python reference endpoint, sil.participant.run, for inline
- * payloads with protocol 1. It parses only the JSON subset that the kernel
- * writes (objects, arrays, strings, numbers, booleans, null) and skips the
- * keys it does not use, such as `schemas`.
+ * It mirrors the Python reference endpoint, sil.participant.run: inline
+ * payloads, and Arena-backed Channels with protocol 1 and 2. It parses only
+ * the JSON subset that the kernel writes (objects, arrays, strings, numbers,
+ * booleans, null) and skips the keys it does not use, such as `schemas`.
  *
  * Each request line is parsed into a small tree. Strings and base64 payloads
  * are decoded in place in the line buffer, so the pointers that the callbacks
- * get stay valid until the next line.
+ * get stay valid until the next line. Arena payloads are read in the mapping.
  */
+#define _POSIX_C_SOURCE 200809L
+
+#include <sil/arena.h>
 #include <sil/step_client.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include <stdarg.h>
 #include <stdbool.h>
@@ -418,6 +426,64 @@ static size_t count(const json *node) {
   return n;
 }
 
+/* ---- Arenas (docs/step-protocol.md "Shared-memory payloads") ---- */
+
+#define STEP_PROTOCOL_INDEXED_SLOTS 2
+
+/* The mapping of one Arena-backed Channel. */
+typedef struct arena {
+  char *channel;
+  unsigned char *map;
+  size_t map_size;
+  uint64_t capacity;   /* `shm_capacity`: the padded payload size of a slot */
+  uint64_t slots;
+  size_t stride;       /* sizeof(sil_arena) + capacity, never the Schema size */
+  uint64_t seq;        /* the last `seq` this side wrote, across all slots */
+  uint64_t next_slot;  /* the next free output slot of the current Step */
+} arena;
+
+/* Map `path` as `slots` slots of `capacity` payload bytes. On failure,
+ * `reason` gets the diagnostic and the return value is -1. */
+static int arena_map(arena *a, const char *channel, const char *path,
+                     uint64_t capacity, uint64_t slots, char *reason,
+                     size_t reason_size) {
+  if (slots == 0 || capacity > SIZE_MAX - sizeof(sil_arena) ||
+      slots > SIZE_MAX / (sizeof(sil_arena) + capacity)) {
+    snprintf(reason, reason_size,
+             "channel '%s' has an Arena shape that cannot be mapped", channel);
+    return -1;
+  }
+  size_t stride = sizeof(sil_arena) + (size_t)capacity;
+  size_t size = stride * (size_t)slots;
+  int fd = open(path, O_RDWR);
+  void *map = fd < 0 ? MAP_FAILED
+                     : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED,
+                            fd, 0);
+  int error = errno;
+  if (fd >= 0) close(fd);
+  size_t name_size = strlen(channel) + 1;
+  char *name = map == MAP_FAILED ? NULL : malloc(name_size);
+  if (name == NULL) {
+    if (map != MAP_FAILED) munmap(map, size);
+    snprintf(reason, reason_size,
+             "cannot map the Arena of channel '%s' (%s): %s", channel, path,
+             map == MAP_FAILED ? strerror(error) : "out of memory");
+    return -1;
+  }
+  memcpy(name, channel, name_size);
+  *a = (arena){name, map, size, capacity, slots, stride, 0, 0};
+  return 0;
+}
+
+static void arena_unmap(arena *a) {
+  munmap(a->map, a->map_size);
+  free(a->channel);
+}
+
+static unsigned char *arena_slot(const arena *a, uint64_t slot) {
+  return a->map + (size_t)slot * a->stride;
+}
+
 /* ---- protocol loop ---- */
 
 struct sil_step_client {
@@ -429,9 +495,20 @@ struct sil_step_client {
   bool initialized;
   char *reason;
   sil_step_failure failure;
+  uint64_t protocol;  /* the protocol of the `ready` answer */
+  arena *arenas;
+  size_t arena_count;
 };
 
-typedef enum outcome { CONTINUE, DONE, PROTOCOL_ERROR } outcome;
+static arena *find_arena(const sil_step_client *client, const char *channel) {
+  for (size_t i = 0; i < client->arena_count; ++i)
+    if (strcmp(client->arenas[i].channel, channel) == 0)
+      return &client->arenas[i];
+  return NULL;
+}
+
+/* STEP_FAILED: answer the Step with `fail`, then continue. */
+typedef enum outcome { CONTINUE, DONE, PROTOCOL_ERROR, STEP_FAILED } outcome;
 
 static outcome protocol_error(const char *format, ...) {
   va_list args;
@@ -493,8 +570,14 @@ static outcome handle_init(sil_step_client *client, const json *request,
   sil_step_channel *declared =
       calloc(channel_count ? channel_count : 1, sizeof *declared);
   if (declared == NULL) return protocol_error("out of memory");
+  client->arenas = calloc(channel_count ? channel_count : 1,
+                          sizeof *client->arenas);
+  if (client->arenas == NULL) {
+    free(declared);
+    return protocol_error("out of memory");
+  }
   size_t i = 0;
-  const char *shm_channel = NULL;
+  char reason[512] = "";
   for (json *item = channels->child; item != NULL; item = item->next, ++i) {
     const char *schema = NULL, *direction = NULL, *transport = NULL;
     if (item->kind == JSON_OBJECT) {
@@ -508,23 +591,38 @@ static outcome handle_init(sil_step_client *client, const json *request,
       return protocol_error("init channel '%s' needs a schema and a direction",
                             item->key);
     }
-    if (transport != NULL && strcmp(transport, "shm") == 0 && !shm_channel)
-      shm_channel = item->key;
+    if (transport != NULL && strcmp(transport, "shm") == 0) {
+      const char *path = string_member(item, "shm_path");
+      uint64_t capacity = 0, slots = 1;
+      if (path == NULL || !u64_member(item, "shm_capacity", &capacity) ||
+          (member(item, "shm_slots") != NULL &&
+           !u64_member(item, "shm_slots", &slots))) {
+        free(declared);
+        return protocol_error("init channel '%s' uses transport shm and needs "
+                              "shm_path, shm_capacity and shm_slots",
+                              item->key);
+      }
+      if (reason[0] == '\0' &&
+          arena_map(&client->arenas[client->arena_count], item->key, path,
+                    capacity, slots, reason, sizeof reason) == 0)
+        ++client->arena_count;
+    }
     declared[i] = (sil_step_channel){
         item->key, schema,
         strcmp(direction, "in") == 0 ? SIL_STEP_IN : SIL_STEP_OUT};
   }
+  uint64_t offered = 0;
+  bool has_protocol = u64_member(request, "protocol", &offered);
+  client->protocol = has_protocol && offered >= STEP_PROTOCOL_INDEXED_SLOTS
+                         ? STEP_PROTOCOL_INDEXED_SLOTS
+                         : 1;
 
   outcome result;
-  if (shm_channel != NULL) {
-    /* A deliberate fail before ready: the kernel reports a Manifest error. */
-    static const char format[] =
-        "channel '%s' uses transport shm; shm Channels need a later client, "
-        "this Step client carries inline payloads only";
-    char reason[512];
-    snprintf(reason, sizeof reason, format, shm_channel);
-    sil_step_fail(client, SIL_STEP_FAIL_MANIFEST, reason);
-    result = send_fail(client, false, reason);
+  if (reason[0] != '\0') {
+    /* The kernel made the Arena file before the child started, so a mapping
+     * that fails is a Run failure, not a Manifest error. */
+    sil_step_fail(client, SIL_STEP_FAIL_RUN, reason);
+    result = send_fail(client, true, reason);
     result = result == CONTINUE ? DONE : result;
   } else if (callbacks->on_init != NULL &&
              callbacks->on_init(client, name, declared, channel_count,
@@ -533,32 +631,81 @@ static outcome handle_init(sil_step_client *client, const json *request,
                        "on_init failed");
     result = result == CONTINUE ? DONE : result;
   } else {
-    static const char ready[] = "{\"op\":\"ready\",\"protocol\":1}\n";
-    result = send_line(client, ready, sizeof ready - 1);
+    /* Like the Python endpoint: name the protocol only if the init did. */
+    char ready[64];
+    int len = has_protocol
+                  ? snprintf(ready, sizeof ready,
+                             "{\"op\":\"ready\",\"protocol\":%u}\n",
+                             (unsigned)client->protocol)
+                  : snprintf(ready, sizeof ready, "{\"op\":\"ready\"}\n");
+    result = send_line(client, ready, (size_t)len);
     client->initialized = true;
   }
   free(declared);
   return result;
 }
 
-/* Check and decode the `in` array into `inputs` (count(in) entries). */
-static outcome decode_inputs(const json *in, sil_step_input *inputs) {
+/* Read one Arena input. A slot that does not hold this Message is a Run
+ * failure: the reason goes to `client` and the return value is -1. */
+static int read_arena_input(sil_step_client *client, const arena *a,
+                            uint64_t seq, uint64_t slot,
+                            sil_step_input *input) {
+  char reason[256];
+  if (slot >= a->slots) {
+    snprintf(reason, sizeof reason, "arena slot %llu out of range",
+             (unsigned long long)slot);
+  } else {
+    sil_arena header;
+    memcpy(&header, arena_slot(a, slot), sizeof header);
+    if (header.seq != seq) {
+      snprintf(reason, sizeof reason,
+               "stale arena slot %llu (expected seq %llu, got %llu)",
+               (unsigned long long)slot, (unsigned long long)seq,
+               (unsigned long long)header.seq);
+    } else if (header.len > a->capacity) {
+      snprintf(reason, sizeof reason, "arena len exceeds capacity");
+    } else {
+      input->data = arena_slot(a, slot) + sizeof header;
+      input->size = (size_t)header.len;
+      return 0;
+    }
+  }
+  sil_step_fail(client, SIL_STEP_FAIL_RUN, reason);
+  return -1;
+}
+
+/* Check and decode the `in` array into `inputs` (count(in) entries). Each
+ * Message has its own representation: `shm_seq` (with `shm_slot`; absent
+ * means 0) or inline `data`. An Arena slot that does not hold its Message
+ * gives STEP_FAILED, with the reason in `client`. */
+static outcome decode_inputs(sil_step_client *client, const json *in,
+                             sil_step_input *inputs) {
   size_t i = 0;
   for (json *item = in->child; item != NULL; item = item->next, ++i) {
     json *data = item->kind == JSON_OBJECT ? member(item, "data") : NULL;
     const char *channel =
         item->kind == JSON_OBJECT ? string_member(item, "ch") : NULL;
-    if (channel != NULL && member(item, "shm_seq") != NULL)
-      return protocol_error("input %zu on channel '%s' is in an Arena; this "
-                            "Step client carries inline payloads only",
-                            i, channel);
-    if (channel == NULL || !u64_member(item, "t", &inputs[i].publish_ns) ||
-        data == NULL || data->kind != JSON_STRING)
-      return protocol_error("step input %zu needs ch, t and data", i);
+    if (channel == NULL || !u64_member(item, "t", &inputs[i].publish_ns))
+      return protocol_error("step input %zu needs ch and t", i);
+    inputs[i].channel = channel;
+    if (member(item, "shm_seq") != NULL) {
+      const arena *a = find_arena(client, channel);
+      uint64_t seq = 0, slot = 0;
+      if (a == NULL || !u64_member(item, "shm_seq", &seq) ||
+          (member(item, "shm_slot") != NULL &&
+           !u64_member(item, "shm_slot", &slot)))
+        return protocol_error("step input %zu on channel '%s' needs an Arena "
+                              "and unsigned integers shm_seq and shm_slot",
+                              i, channel);
+      if (read_arena_input(client, a, seq, slot, &inputs[i]) != 0)
+        return STEP_FAILED;
+      continue;
+    }
+    if (data == NULL || data->kind != JSON_STRING)
+      return protocol_error("step input %zu needs data or shm_seq", i);
     if (base64_decode_in_place(data->string, data->length, &inputs[i].size))
       return protocol_error("step input %zu on channel '%s' is not base64", i,
                             channel);
-    inputs[i].channel = channel;
     inputs[i].data = (const uint8_t *)data->string;
   }
   return CONTINUE;
@@ -577,12 +724,15 @@ static outcome handle_step(sil_step_client *client, const json *request,
   sil_step_input *inputs =
       calloc(input_count ? input_count : 1, sizeof *inputs);
   if (inputs == NULL) return protocol_error("out of memory");
-  outcome result = decode_inputs(in, inputs);
+  outcome result = decode_inputs(client, in, inputs);
   if (result != CONTINUE) {
     free(inputs);
-    return result;
+    return result == STEP_FAILED ? send_fail(client, false, "step failed")
+                                 : result;
   }
 
+  for (size_t k = 0; k < client->arena_count; ++k)
+    client->arenas[k].next_slot = 0;
   client->outputs.len = 0;
   client->output_count = 0;
   client->in_step = true;
@@ -647,7 +797,36 @@ int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks) {
   free(client.line.data);
   free(client.outputs.data);
   free(client.reason);
+  for (size_t i = 0; i < client.arena_count; ++i)
+    arena_unmap(&client.arenas[i]);
+  free(client.arenas);
   return result == DONE ? 0 : 1;
+}
+
+/* Write one output into the next free slot of `a` and append the rest of
+ * its `out` item. The first `slots` Messages of a Channel in a Step use the
+ * slots in order; `shm_slot` goes on the wire only under protocol 2. */
+static int publish_to_arena(sil_step_client *client, arena *a,
+                            const void *data, size_t size) {
+  if (size > a->capacity) {
+    sil_step_fail(client, SIL_STEP_FAIL_RUN, "payload exceeds arena capacity");
+    return -1;
+  }
+  uint64_t slot = a->next_slot;
+  char wire[64];
+  if (client->protocol >= STEP_PROTOCOL_INDEXED_SLOTS)
+    snprintf(wire, sizeof wire, ",\"shm_slot\":%llu,\"shm_seq\":%llu}",
+             (unsigned long long)slot, (unsigned long long)(a->seq + 1));
+  else
+    snprintf(wire, sizeof wire, ",\"shm_seq\":%llu}",
+             (unsigned long long)(a->seq + 1));
+  if (buffer_puts(&client->outputs, wire) != 0) return -1;
+  sil_arena header = {++a->seq, size};
+  unsigned char *at = arena_slot(a, slot);
+  if (size != 0) memcpy(at + sizeof header, data, size);
+  memcpy(at, &header, sizeof header);
+  ++a->next_slot;
+  return 0;
 }
 
 int sil_step_publish(sil_step_client *client, const char *channel,
@@ -658,9 +837,14 @@ int sil_step_publish(sil_step_client *client, const char *channel,
   buffer *b = &client->outputs;
   size_t before = b->len;
   bool failed = (client->output_count && buffer_puts(b, ",")) ||
-                buffer_puts(b, "{\"ch\":") || buffer_json_string(b, channel) ||
-                buffer_puts(b, ",\"data\":\"") ||
-                buffer_base64(b, data, size) || buffer_puts(b, "\"}");
+                buffer_puts(b, "{\"ch\":") || buffer_json_string(b, channel);
+  arena *a = find_arena(client, channel);
+  if (!failed && a != NULL && a->next_slot < a->slots) {
+    failed = publish_to_arena(client, a, data, size) != 0;
+  } else {
+    failed = failed || buffer_puts(b, ",\"data\":\"") ||
+             buffer_base64(b, data, size) || buffer_puts(b, "\"}");
+  }
   if (failed) {
     b->len = before;
     return -1;
