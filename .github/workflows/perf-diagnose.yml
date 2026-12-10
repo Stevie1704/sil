@@ -33,29 +33,21 @@ jobs:
           nproc
           cat /sys/devices/system/cpu/online
           perf --version
-      - name: Probes at paranoid 2
+      - name: user-callchains at paranoid 2
         run: |
+          set +e
           sudo sysctl -w kernel.perf_event_paranoid=2
-          probe() { echo "::group::$*"; "$@" 2>&1 | tail -25; echo "exit=${PIPESTATUS[0]}"; echo "::endgroup::"; }
-          for who in user root; do
-            pre=""; [ "$who" = root ] && pre="sudo"
-            echo "=== as $who ==="
-            probe $pre perf stat -e cpu-clock:u -- true
-            probe $pre perf record -o /tmp/p-$who-1.data -e cpu-clock:u -- true
-            probe $pre perf record -o /tmp/p-$who-2.data -e cpu-clock:u --call-graph fp -- true
-            probe $pre perf record -o /tmp/p-$who-3.data -e cpu-clock:u --call-graph dwarf -- true
-            probe $pre perf record -o /tmp/p-$who-4.data -e task-clock:u --call-graph dwarf -- true
-            probe $pre perf record -o /tmp/p-$who-5.data -e cpu-clock:u --call-graph dwarf -m 8 -- true
-            probe $pre perf record -o /tmp/p-$who-6.data -e cpu-clock:u --call-graph dwarf -a -- sleep 0.1
+          cat > /tmp/w.c <<'C'
+          #include <stdio.h>
+          __attribute__((noinline)) double leaf(int n){double s=0;for(int i=1;i<n;i++)s+=1.0/i;return s;}
+          __attribute__((noinline)) double mid(int n){return leaf(n)+leaf(n/2);}
+          int main(void){double s=0;for(int k=0;k<200;k++)s+=mid(1000000);printf("%f\n",s);return 0;}
+          C
+          gcc -O1 -g -fno-omit-frame-pointer -o /tmp/w /tmp/w.c
+          for cg in "dwarf,8192" fp; do
+            echo "=== --call-graph $cg --user-callchains ==="
+            perf record -o /tmp/u.data -e cpu-clock:u -F 999 -k monotonic \
+              --call-graph "$cg" --user-callchains --buildid-mmap -- /tmp/w; echo "exit=$?"
+            perf script -i /tmp/u.data -F sym 2>/dev/null | grep -cE '^\s+\S+ (leaf|mid|main)' || true
+            perf script -i /tmp/u.data 2>/dev/null | head -12
           done
-          echo "=== strace user dwarf ==="
-          strace -f -e trace=perf_event_open,mmap,setrlimit,prlimit64 \
-            perf record -o /tmp/p-s.data -e cpu-clock:u --call-graph dwarf -- true 2>&1 \
-            | grep -E 'perf_event_open|E[A-Z]+ ' | head -40
-          sudo dmesg | tail -30
-      - name: Probes at paranoid 1
-        run: |
-          sudo sysctl -w kernel.perf_event_paranoid=1
-          perf record -o /tmp/q1.data -e cpu-clock:u --call-graph dwarf -- true; echo "exit=$?"
-          sudo sysctl -w kernel.perf_event_paranoid=-1
-          perf record -o /tmp/q2.data -e cpu-clock:u --call-graph dwarf -- true; echo "exit=$?"
