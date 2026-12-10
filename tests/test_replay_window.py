@@ -276,7 +276,7 @@ class TestRanges:
         text = json.dumps(window())[:-1] + f', "max_gap_ns": {literal}}}'
         path = tmp_path / "window.json"
         assert rejected(tmp_path, source, text) == \
-            f"window {str(path)!r}: {shared}"
+            f"window {str(path)!r}: {shared} at '/max_gap_ns'"
 
 
 class TestCoverage:

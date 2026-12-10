@@ -474,7 +474,7 @@ def test_seal_refuses_a_declaration_with_a_non_finite_number(
     proc = sil_bundle(runtime, "seal", root)
 
     assert proc.returncode == 2, proc.stderr
-    assert f"bundle.json: {shared}" in proc.stderr
+    assert f"bundle.json: {shared} at '/x'" in proc.stderr
     assert not (root / "bundle.lock.json").exists()
 
 

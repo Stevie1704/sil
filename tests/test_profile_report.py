@@ -163,7 +163,8 @@ def test_an_overflowing_number_is_rejected_by_the_parser():
     text = json.dumps(document).replace('"OVERFLOW"', "1e999")
 
     with pytest.raises(ProfileReportError, match=(
-            "^profile report: number overflow parsing '1e999'$")):
+            "^profile report: number overflow parsing '1e999' "
+            "at '/capture/sampling/frequency_hz'$")):
         parse_profile_report(text)
 
 

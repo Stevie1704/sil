@@ -418,7 +418,8 @@ def test_a_non_finite_number_is_refused(tmp_path, literal):
               "1e999": "number overflow parsing '1e999'"}[literal]
     with pytest.raises(ContractError) as raised:
         read_contract(path)
-    assert str(raised.value) == f"contract {str(path)!r} is not valid: {shared}"
+    assert str(raised.value) == (f"contract {str(path)!r} is not valid: {shared} "
+                                 "at '/channels/c/fields/v/atol'")
 
 
 

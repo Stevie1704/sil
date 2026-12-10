@@ -491,7 +491,7 @@ class TestRejection:
         path.write_text(f'{{"sil_fmu_replay": 1, "x": {literal}}}')
         with pytest.raises(AuthoringError) as raised:
             author(path, fmu, recording, tmp_path / "manifest.json")
-        assert str(raised.value).endswith(f"{str(path)!r}: {shared}")
+        assert str(raised.value).endswith(f"{str(path)!r}: {shared} at '/x'")
 
     def test_a_nested_duplicate_key_names_its_object(
         self, tmp_path, fmu, recording

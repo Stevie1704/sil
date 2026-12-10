@@ -165,7 +165,8 @@ class TestRejections:
             '"mean_ns": ', '"mean_ns": 1e999, "was": ', 1
         )
         with pytest.raises(ReportError, match=(
-                "^report: number overflow parsing '1e999'$")):
+                "^report: number overflow parsing '1e999' "
+                "at '/observational/tasks/0/timing/mean_ns'$")):
             parse_report(text)
 
     def test_a_repeated_key_is_rejected(self):
