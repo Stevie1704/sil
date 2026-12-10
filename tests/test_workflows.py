@@ -218,7 +218,16 @@ def test_every_workflow_grants_only_read_access_by_default(path: Path):
     assert top_level(path.read_text(), "permissions") == "  contents: read\n"
 
 
-CANCEL_ON_PR = "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+def test_dependabot_proposes_weekly_updates_of_the_action_pins():
+    config = (ROOT / ".github" / "dependabot.yml").read_text()
+    assert re.search(
+        r'- package-ecosystem: "github-actions"\n'
+        r'\s+directory: "/"\n'
+        r'\s+schedule:\n'
+        r'\s+interval: "weekly"\n', config)
+
+
+CANCEL_ON_PR ="  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
 # A shared group also cancels a pending run, so only a pull request shares
 # one: each run on main keeps its `ci` result for the release tag gate.
 PR_GROUP = "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
