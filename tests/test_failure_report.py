@@ -86,6 +86,32 @@ def test_signal_is_reported_with_signal_number_and_time(sil_run, tmp_path):
     assert report["step_index"] == 3
 
 
+def test_signal_at_shutdown_is_reported_as_exit(sil_run, tmp_path):
+    # FAIL_AT_NS lies past the end, so every Step succeeds.
+    manifest = toy_manifest(duration_ns=FAIL_AT_NS)
+    manifest.add_process(
+        "controller",
+        command=[
+            sys.executable, str(FAILURE_MODES), "segv_at_shutdown",
+            str(FAIL_AT_NS),
+        ],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    path = manifest.write(tmp_path / "segv.json").path
+
+    proc, report_path = run(
+        sil_run, path, "--participant-timeout-ms", "5000"
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "exit"
+    assert report["participant"] == "controller"
+    assert report["signal"] == 11
+    assert report["step_index"] == 2
+    assert report["virtual_time_ns"] == 20_000_000
+
+
 def test_protocol_violation_is_reported_as_protocol(sil_run, tmp_path):
     proc, report_path = run(sil_run, failing_manifest(tmp_path, "protocol"))
 

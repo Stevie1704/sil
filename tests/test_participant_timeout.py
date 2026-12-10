@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -195,3 +197,53 @@ def test_timeout_leaves_only_a_partial_recording_on_failure(sil_run, tmp_path):
         manifest.read_bytes()
     ).hexdigest()
     assert messages == []
+
+
+# The shutdown wait (issue #428). A Step period of 1 ns and a duration of
+# 10 ns make the last Step index 9, at virtual time 9 ns.
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--participant-timeout-ms", "5000"]]
+)
+def test_slow_exit_after_shutdown_passes(sil_run, tmp_path, arguments):
+    proc = _run(
+        sil_run,
+        timeout_manifest(tmp_path, "slow-exit"),
+        *arguments,
+        "--no-recording",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_stdout_after_shutdown_is_discarded(sil_run, tmp_path):
+    proc = _run(
+        sil_run, timeout_manifest(tmp_path, "chatty-exit"), "--no-recording"
+    )
+
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_no_exit_after_shutdown_is_a_timeout(sil_run, tmp_path):
+    output = tmp_path / "out.mcap"
+    proc = _run(
+        sil_run,
+        timeout_manifest(tmp_path, "ignore-shutdown"),
+        "--participant-timeout-ms",
+        "500",
+        "-o",
+        str(output),
+    )
+
+    assert proc.returncode == 1
+    report = json.loads(Path(f"{output}.failure.json").read_text())
+    assert report["category"] == "timeout"
+    assert report["participant"] == "hung"
+    assert report["step_index"] == 9
+    assert report["virtual_time_ns"] == 9
+    assert report["signal"] == signal.SIGKILL
+    assert report["message"] == (
+        "participant 'hung' did not exit within 500 ms after shutdown "
+        "after Step 9 at virtual time 9 ns"
+    )

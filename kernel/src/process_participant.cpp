@@ -178,6 +178,8 @@ void forward_to_stderr(const char *data, size_t length) noexcept {
   }
 }
 
+}  // namespace
+
 // Owns the direct child's wait status and the process-group escalation policy.
 // Descendants cannot be waitpid()'d by the runner, so group existence is the
 // observation that keeps their bounded TERM/KILL grace period meaningful.
@@ -191,9 +193,14 @@ class ChildProcessGroup {
       : pid_(pid), process_group_id_(process_group_id),
         wait_(std::move(wait)) {}
 
+  // Gives the child a fixed grace of about 2 s, then escalates.
   int terminate() noexcept {
     (void)reap_within(200);
+    return escalate();
+  }
 
+  // Ends the group at once with TERM, then KILL. Answers the child's status.
+  int escalate() noexcept {
     // Do not signal a group after a clean direct-child reap has already shown
     // it empty: the child PID may be reused after that point. If the group is
     // still present, the child or one of its descendants still owns the ID.
@@ -208,6 +215,9 @@ class ChildProcessGroup {
     }
     return wait_status_;
   }
+
+  // True once the direct child has exited and is reaped. Never blocks.
+  bool exited() noexcept { return reap_once(); }
 
   // What wait4 reported for the reaped child and its waited descendants;
   // null when the child was not reaped or the build does not collect it.
@@ -289,8 +299,6 @@ class ChildProcessGroup {
   rusage usage_{};
 #endif
 };
-
-}  // namespace
 
 // --- step codec (issue #41) -------------------------------------------------
 //
@@ -883,24 +891,23 @@ void ProcessParticipant::send_line(
 std::string ProcessParticipant::request_response(
     const std::string &line, std::optional<uint64_t> step_time) {
   // The deadline starts before the write, so it covers the complete exchange.
-  std::optional<Clock::time_point> deadline;
-  if (participant_timeout_) {
-    const Clock::time_point start = Clock::now();
-    const auto max_timeout = std::chrono::duration_cast<
-        std::chrono::milliseconds>(Clock::time_point::max() - start);
-    if (*participant_timeout_ >= max_timeout) {
-      // A milliseconds duration can outlive the clock's nanosecond time_point
-      // range. Treat that valid CLI value as an effectively unbounded deadline
-      // rather than allowing the time_point addition to overflow.
-      deadline = Clock::time_point::max();
-    } else {
-      deadline = start +
-                 std::chrono::duration_cast<Clock::duration>(
-                     *participant_timeout_);
-    }
-  }
+  const std::optional<Clock::time_point> deadline = deadline_from_now();
   send_line(line, deadline, step_time);
   return read_line(deadline, step_time);
+}
+
+std::optional<ProcessParticipant::Clock::time_point>
+ProcessParticipant::deadline_from_now() const {
+  if (!participant_timeout_) return std::nullopt;
+  const Clock::time_point start = Clock::now();
+  const auto max_timeout = std::chrono::duration_cast<
+      std::chrono::milliseconds>(Clock::time_point::max() - start);
+  // A milliseconds duration can outlive the clock's nanosecond time_point
+  // range. Treat that valid CLI value as an effectively unbounded deadline
+  // rather than allowing the time_point addition to overflow.
+  if (*participant_timeout_ >= max_timeout) return Clock::time_point::max();
+  return start +
+         std::chrono::duration_cast<Clock::duration>(*participant_timeout_);
 }
 
 json ProcessParticipant::exchange(const std::string &line,
@@ -1112,24 +1119,75 @@ std::string ProcessParticipant::step_context() const {
 
 int ProcessParticipant::terminate_child() {
   if (!alive_) return 0;
+  ChildProcessGroup group = send_shutdown();
+  return reap_child(group, /*grace=*/true);
+}
+
+ChildProcessGroup ProcessParticipant::send_shutdown() {
   alive_ = false;
   json bye = {{"op", "shutdown"}};
   std::string data = bye.dump() + "\n";
   // Best effort: the child may be gone, or its pipe may be full. The pipe is
   // non-blocking, so this write cannot block. After a partial Step write the
-  // child reads a corrupt line instead; the group escalation below ends it.
+  // child reads a corrupt line instead; the group escalation ends it.
   (void)!write(child_stdin_, data.data(), data.size());
   close(child_stdin_);
-  close(child_stdout_);
-
-  ChildProcessGroup group(pid_, process_group_id_, [this] {
+  child_stdin_ = -1;
+  return ChildProcessGroup(pid_, process_group_id_, [this] {
     try {
       wait_draining_stderr();
     } catch (...) {
       // Keeping the tail can fail to allocate; the wait must go on.
     }
   });
-  const int wait_status = group.terminate();
+}
+
+ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
+    ChildProcessGroup &group,
+    const std::optional<Clock::time_point> &deadline) {
+  for (;;) {
+    if (group.exited()) return ExitWait::Exited;
+    if (run_interrupted()) return ExitWait::Interrupted;
+    // Without a deadline the wait has no limit, as for `init` and `step`.
+    auto wait = std::chrono::milliseconds(10);
+    if (deadline) {
+      const Clock::duration remaining = *deadline - Clock::now();
+      if (remaining <= Clock::duration::zero()) return ExitWait::TimedOut;
+      wait = std::min(
+          wait, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+    }
+    // No descriptor tells when the child exits, so each pass polls for at
+    // most 10 ms. Stdout stays open: a child that writes during shutdown
+    // must not get EPIPE. poll ignores a closed (-1) entry.
+    pollfd descriptors[2] = {{child_stdout_, POLLIN, 0},
+                             {child_stderr_, POLLIN, 0}};
+    const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
+    if (ready <= 0) continue;
+    if (descriptors[0].revents != 0) discard_stdout();
+    if (descriptors[1].revents != 0) drain_stderr();
+  }
+}
+
+void ProcessParticipant::discard_stdout() {
+  while (child_stdout_ >= 0) {
+    char buf[4096];
+    const ssize_t n = read(child_stdout_, buf, sizeof buf);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+    if (n <= 0) {
+      close(child_stdout_);
+      child_stdout_ = -1;
+      return;
+    }
+  }
+}
+
+int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
+  if (child_stdout_ >= 0) {
+    close(child_stdout_);
+    child_stdout_ = -1;
+  }
+  const int wait_status = grace ? group.terminate() : group.escalate();
   diagnostics::process_reaped(name_, pid_, group.usage());
   // Whatever the child wrote before it exited is forwarded and kept here.
   // A descendant that escaped the group can hold the pipe open, so this read
@@ -1153,9 +1211,24 @@ int ProcessParticipant::terminate_child() {
 
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
-  const int wait_status = terminate_child();
-  const std::string when =
-      steps_sent_ == 0 ? " at shutdown" : " at shutdown after " + last_step();
+  // The bound starts before the shutdown line, as a Step deadline does.
+  const std::optional<Clock::time_point> deadline = deadline_from_now();
+  ChildProcessGroup group = send_shutdown();
+  const ExitWait waited = wait_for_exit(group, deadline);
+  // The child already had its time: a late child is ended at once.
+  const int wait_status =
+      reap_child(group, /*grace=*/waited == ExitWait::Exited);
+  if (waited == ExitWait::Interrupted)
+    throw RunError(run_interrupt_message());
+  const std::string after_step =
+      steps_sent_ == 0 ? "" : " after " + last_step();
+  if (waited == ExitWait::TimedOut)
+    throw failure(FailureCategory::Timeout,
+                  "participant '" + name_ + "' did not exit within " +
+                      std::to_string(participant_timeout_->count()) +
+                      " ms after shutdown" + after_step,
+                  wait_status);
+  const std::string when = " at shutdown" + after_step;
   if (WIFEXITED(wait_status) && WEXITSTATUS(wait_status) != 0)
     throw failure(FailureCategory::Exit,
                   "participant '" + name_ + "' exited with status " +

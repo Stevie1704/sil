@@ -20,6 +20,7 @@
 
 namespace sil {
 
+class ChildProcessGroup;
 class OwnedDirectory;
 
 // One Process participant's child: its lifetime, its working directory, its
@@ -53,8 +54,24 @@ class ProcessParticipant {
   using Clock = std::chrono::steady_clock;
 
   // Reaps the child and releases its regions, and answers its wait status.
-  // `shutdown` turns a bad status into a RunError; the destructor cannot.
+  // The child gets a short fixed grace before the group escalation. This is
+  // the cleanup of a failed Run and of the destructor.
   int terminate_child();
+
+  // How the bounded wait of `shutdown` for the direct child ended.
+  enum class ExitWait { Exited, TimedOut, Interrupted };
+  // Writes the shutdown line, best effort, and closes the child's stdin.
+  ChildProcessGroup send_shutdown();
+  // Waits for the direct child to exit until `deadline`, or without a limit.
+  // Discards the child's stdout and drains its stderr while it waits.
+  ExitWait wait_for_exit(ChildProcessGroup &group,
+                         const std::optional<Clock::time_point> &deadline);
+  void discard_stdout();
+  // Reaps the group, with the fixed grace when `grace` is set and with an
+  // immediate escalation otherwise, then releases the child's resources.
+  int reap_child(ChildProcessGroup &group, bool grace);
+  // The `--participant-timeout-ms` deadline from now; absent without one.
+  std::optional<Clock::time_point> deadline_from_now() const;
   // `step_time` is absent for the initialization response and otherwise
   // contains the virtual time of the Step request. One deadline covers the
   // write of the request and the read of its response.
