@@ -17,7 +17,7 @@ from sil.participant import (
 )
 from sil.testing import participant_command
 
-from conftest import COMPAT_ROUTE_CAPACITY, ROOT
+from conftest import BUILD_DIR, COMPAT_ROUTE_CAPACITY, ROOT
 from test_run_boundary import ARRAY_SCHEMAS, ARRAY_TYPES, read_mcap
 from toys import toy_manifest
 
@@ -144,14 +144,31 @@ class TestPythonStepCodec:
                 arena.close()
 
 
-def _cpp_manifest(*, transport, source, sink=None):
+# The child endpoints of the Step protocol. Each fixture exists for both: the
+# Python one in tests/participants/, the C one (on the Step client, #444) in
+# tests/fixtures/participants/step_client_*.c.
+CLIENTS = ("python", "c")
+
+
+def _participant_command(client, fixture, *args):
+    """The command of one fixture participant on the `client` endpoint."""
+    if client == "python":
+        return [
+            sys.executable,
+            str(ROOT / "tests" / "participants" / f"{fixture}.py"),
+            *args,
+        ]
+    return [str(BUILD_DIR / f"step_client_{fixture}"), *args]
+
+
+def _cpp_manifest(*, transport, source, sink=None, client="python"):
     """Build a process route for the kernel-side codec conformance cases."""
     m = Manifest(duration_ns=30_000_000)
     m.add_schemas(ARRAY_SCHEMAS)
     m.add_channel("payload", schema="big.Payload", transport=transport)
     m.add_process(
         "source",
-        command=[sys.executable, str(ROOT / "tests" / "participants" / source)],
+        command=_participant_command(client, source),
         step_period_ns=10_000_000,
         publishes=["payload"],
     )
@@ -159,11 +176,37 @@ def _cpp_manifest(*, transport, source, sink=None):
         m.add_channel("mirror", schema="big.Payload", transport=transport)
         m.add_process(
             "sink",
-            command=[sys.executable, str(ROOT / "tests" / "participants" / sink)],
+            command=_participant_command(client, sink),
             step_period_ns=10_000_000,
             subscribes=[SubscriberRoute("payload", capacity=COMPAT_ROUTE_CAPACITY)],
             publishes=["mirror"],
         )
+    return m
+
+
+def _mixed_manifest(*, left_transport, client="python"):
+    """Interleave two Channels, `left` with `left_transport`, into one echo."""
+    m = Manifest(duration_ns=30_000_000)
+    m.add_schemas(ARRAY_SCHEMAS)
+    m.add_channel("left", schema="big.Payload", transport=left_transport)
+    m.add_channel("right", schema="big.Payload")
+    m.add_channel("mirror", schema="big.Payload", transport=left_transport)
+    m.add_process(
+        "source",
+        command=_participant_command(client, "multi_channel_burst_source"),
+        step_period_ns=10_000_000,
+        publishes=["left", "right"],
+    )
+    m.add_process(
+        "sink",
+        command=_participant_command(client, "array_echo"),
+        step_period_ns=10_000_000,
+        subscribes=[
+            SubscriberRoute("left", capacity=COMPAT_ROUTE_CAPACITY),
+            SubscriberRoute("right", capacity=COMPAT_ROUTE_CAPACITY),
+        ],
+        publishes=["mirror"],
+    )
     return m
 
 
@@ -180,12 +223,64 @@ def _recorded_message_ids(mcap_path, channel):
 class TestCppStepCodec:
     """Exercise the kernel codec through the real process-participant boundary."""
 
-    @pytest.mark.parametrize("transport", ["inline", "shm"])
-    def test_single_payload_round_trip(self, run_sil, tmp_path, transport):
-        manifest = _cpp_manifest(transport=transport, source="array_source.py")
+    @pytest.mark.parametrize(
+        ("transport", "client"),
+        [("inline", "python"), ("shm", "python"), ("inline", "c")],
+    )
+    def test_single_payload_round_trip(self, run_sil, tmp_path, transport, client):
+        manifest = _cpp_manifest(
+            transport=transport, source="array_source", client=client
+        )
         proc = run_sil(manifest.write(tmp_path / f"{transport}.json").path)
         assert proc.returncode == 0, proc.stderr
         assert _recorded_message_ids(proc.mcap_path, "payload") == [0, 1, 2]
+
+    @pytest.mark.parametrize(
+        ("shape", "mirror_ids"),
+        [
+            ("single", [0, 1]),
+            ("burst", [0, 1, 2, 3]),
+            ("mixed", list(range(8))),
+        ],
+    )
+    def test_c_client_records_what_the_python_client_records(
+        self, run_sil, tmp_path, shape, mirror_ids
+    ):
+        """The C client is a second endpoint, not a second behavior (#444)."""
+        recordings = {}
+        for client in CLIENTS:
+            if shape == "mixed":
+                manifest = _mixed_manifest(left_transport="inline", client=client)
+            else:
+                manifest = _cpp_manifest(
+                    transport="inline",
+                    source="array_source" if shape == "single" else "burst_array_source",
+                    sink="array_echo",
+                    client=client,
+                )
+            proc = run_sil(manifest.write(tmp_path / f"{shape}-{client}.json").path)
+            assert proc.returncode == 0, proc.stderr
+            assert _recorded_message_ids(proc.mcap_path, "mirror") == mirror_ids
+            recordings[client] = (
+                read_mcap(proc.mcap_path)[0]["manifest_hash"],
+                proc.mcap_path.read_bytes(),
+            )
+        # The commands differ, so the Manifest hashes differ. All other bytes
+        # of the two Recordings are equal.
+        python_hash, python_bytes = recordings["python"]
+        c_hash, c_bytes = recordings["c"]
+        assert python_hash != c_hash
+        assert python_bytes.replace(python_hash.encode(), c_hash.encode()) == c_bytes
+
+    def test_c_client_refuses_an_shm_channel_as_a_manifest_error(
+        self, run_sil, tmp_path
+    ):
+        manifest = _cpp_manifest(
+            transport="shm", source="array_source", sink="array_echo", client="c"
+        )
+        proc = run_sil(manifest.write(tmp_path / "shm.json").path)
+        assert proc.returncode == 2, proc.stderr
+        assert "shm Channels need a later client" in proc.stderr
 
     def test_legacy_manifest_without_slots_offers_protocol_one(
         self, run_sil, tmp_path
@@ -222,46 +317,20 @@ class TestCppStepCodec:
     def test_burst_fallback_and_mixed_channels_preserve_publish_order(
         self, run_sil, tmp_path
     ):
-        mixed = Manifest(duration_ns=30_000_000)
-        mixed.add_schemas(ARRAY_SCHEMAS)
-        mixed.add_channel("left", schema="big.Payload", transport="shm")
-        mixed.add_channel("right", schema="big.Payload")
-        mixed.add_channel("mirror", schema="big.Payload", transport="shm")
-        mixed.add_process(
-            "source",
-            command=[
-                sys.executable,
-                str(ROOT / "tests" / "participants" / "multi_channel_burst_source.py"),
-            ],
-            step_period_ns=10_000_000,
-            publishes=["left", "right"],
-        )
-        mixed.add_process(
-            "sink",
-            command=[
-                sys.executable,
-                str(ROOT / "tests" / "participants" / "array_echo.py"),
-            ],
-            step_period_ns=10_000_000,
-            subscribes=[
-                SubscriberRoute("left", capacity=COMPAT_ROUTE_CAPACITY),
-                SubscriberRoute("right", capacity=COMPAT_ROUTE_CAPACITY),
-            ],
-            publishes=["mirror"],
-        )
+        mixed = _mixed_manifest(left_transport="shm")
         proc = run_sil(mixed.write(tmp_path / "mixed.json").path)
         assert proc.returncode == 0, proc.stderr
         assert _recorded_message_ids(proc.mcap_path, "mirror") == list(range(8))
 
         inline = _cpp_manifest(
             transport="inline",
-            source="burst_array_source.py",
-            sink="array_echo.py",
+            source="burst_array_source",
+            sink="array_echo",
         )
         shm = _cpp_manifest(
             transport="shm",
-            source="burst_array_source.py",
-            sink="array_echo.py",
+            source="burst_array_source",
+            sink="array_echo",
         )
         inline_proc = run_sil(inline.write(tmp_path / "burst-inline.json").path)
         shm_proc = run_sil(shm.write(tmp_path / "burst-shm.json").path)
@@ -416,24 +485,29 @@ class TestInitializationFailure:
     way up says nothing, and stays an ordinary Run failure.
     """
 
-    def manifest(self, tmp_path, cls: str) -> Path:
+    def manifest(self, tmp_path, cls: str, client: str = "python") -> Path:
         m = Manifest(duration_ns=10_000_000)
         m.add_schemas(ARRAY_SCHEMAS)
         m.add_channel("payload", schema="big.Payload")
         m.add_process(
             "starter",
-            command=participant_command(
-                ROOT / "tests" / "participants" / "reject_at_init.py", cls
+            command=(
+                participant_command(
+                    ROOT / "tests" / "participants" / "reject_at_init.py", cls
+                )
+                if client == "python"
+                else _participant_command(client, "reject_at_init", cls)
             ),
             step_period_ns=10_000_000,
             publishes=["payload"],
         )
         return m.write(tmp_path / f"{cls}.json").path
 
+    @pytest.mark.parametrize("client", CLIENTS)
     def test_a_rejected_init_line_is_a_manifest_error(
-        self, run_sil, tmp_path
+        self, run_sil, tmp_path, client
     ):
-        proc = run_sil(self.manifest(tmp_path, "RejectAtInit"))
+        proc = run_sil(self.manifest(tmp_path, "RejectAtInit", client))
         assert proc.returncode == 2, proc.stderr
         assert "starter" in proc.stderr
         assert "refuses its init line" in proc.stderr
@@ -445,10 +519,11 @@ class TestInitializationFailure:
         assert proc.returncode == 1, proc.stderr
         assert "broke while initializing" in proc.stderr
 
+    @pytest.mark.parametrize("client", CLIENTS)
     def test_a_reported_initialization_failure_keeps_its_run_diagnostic(
-        self, run_sil, tmp_path
+        self, run_sil, tmp_path, client
     ):
-        proc = run_sil(self.manifest(tmp_path, "FailAtInit"))
+        proc = run_sil(self.manifest(tmp_path, "FailAtInit", client))
         assert proc.returncode == 1, proc.stderr
         assert "the participant's own initialization failed" in proc.stderr
 
