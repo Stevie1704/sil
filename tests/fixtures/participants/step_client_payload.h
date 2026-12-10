@@ -1,6 +1,8 @@
 /* The `big.Payload` Message of the Step client fixtures, as the Python
  * fixtures in tests/participants/ build it: id (u64), blob (4 x u8) and
- * samples (8 x f32), packed little-endian, 44 bytes. */
+ * samples (8 x f32), packed, 44 bytes. The fields are copied in host byte
+ * order, so the bytes match the little-endian Schema only on a
+ * little-endian host. */
 #ifndef STEP_CLIENT_PAYLOAD_H
 #define STEP_CLIENT_PAYLOAD_H
 
