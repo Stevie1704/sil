@@ -567,7 +567,7 @@ static outcome decode_inputs(const json *in, sil_step_input *inputs) {
 static outcome handle_step(sil_step_client *client, const json *request,
                            const sil_step_callbacks *callbacks) {
   if (!client->initialized) return protocol_error("a step line before init");
-  uint64_t t, dt;
+  uint64_t t = 0, dt = 0;
   json *in = member(request, "in");
   if (!u64_member(request, "t", &t) || !u64_member(request, "dt", &dt) ||
       in == NULL || in->kind != JSON_ARRAY)
