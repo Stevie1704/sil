@@ -366,8 +366,13 @@ file descriptor`.
 
 Compatibility (#428): before, the kernel closed stdout at once and gave the
 child about 2 s, then sent SIGTERM, and reported that signal as category
-`exit`. A conforming participant that exits within 2 s behaves as before. A
-slower participant that failed before now passes. Without
+`exit`. Without `--participant-timeout-ms`, or with a bound of 2 s or more,
+a conforming participant that exits within 2 s behaves as before. With a
+bound of less than 2 s, the bound applies, not the old grace: a participant
+that exits within about 2 s after `shutdown` but after the bound passed
+before, and now fails with category `timeout`. Give a bound that is longer
+than the shutdown time of each participant. A slower participant that failed
+before now passes. Without
 `--participant-timeout-ms`, a participant that never exits now hangs the Run,
 as a hung Step does, instead of failing after about 3 s. A failed `poll` or
 `read` during the wait was tried again or ignored; now it fails the Run with

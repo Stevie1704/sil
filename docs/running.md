@@ -354,7 +354,10 @@ expires fails the Run with category `timeout`. Without the option, the runner
 waits until the participant exits.
 
 Compatibility (#428): before, the runner gave about 2 s and then reported the
-signal that it sent as category `exit`. [The Step protocol](step-protocol.md)
+signal that it sent as category `exit`. A configured bound of less than 2 s
+now also applies after `shutdown`. A participant that needs more time than
+that bound to exit, but less than about 2 s, passed before and now fails with
+category `timeout`. [The Step protocol](step-protocol.md)
 gives the full compatibility note.
 
 To hold a debugger stop in one Process participant without a deadline failure,
