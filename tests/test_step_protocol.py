@@ -225,7 +225,7 @@ class TestCppStepCodec:
 
     @pytest.mark.parametrize(
         ("transport", "client"),
-        [("inline", "python"), ("shm", "python"), ("inline", "c")],
+        [(transport, client) for transport in ("inline", "shm") for client in CLIENTS],
     )
     def test_single_payload_round_trip(self, run_sil, tmp_path, transport, client):
         manifest = _cpp_manifest(
@@ -235,6 +235,7 @@ class TestCppStepCodec:
         assert proc.returncode == 0, proc.stderr
         assert _recorded_message_ids(proc.mcap_path, "payload") == [0, 1, 2]
 
+    @pytest.mark.parametrize("transport", ["inline", "shm"])
     @pytest.mark.parametrize(
         ("shape", "mirror_ids"),
         [
@@ -244,16 +245,19 @@ class TestCppStepCodec:
         ],
     )
     def test_c_client_records_what_the_python_client_records(
-        self, run_sil, tmp_path, shape, mirror_ids
+        self, run_sil, tmp_path, shape, mirror_ids, transport
     ):
-        """The C client is a second endpoint, not a second behavior (#444)."""
+        """The C client is a second endpoint, not a second behavior (#444).
+
+        On `shm` the burst and mixed shapes use both Arena slots and the
+        inline fallback in each direction (#445)."""
         recordings = {}
         for client in CLIENTS:
             if shape == "mixed":
-                manifest = _mixed_manifest(left_transport="inline", client=client)
+                manifest = _mixed_manifest(left_transport=transport, client=client)
             else:
                 manifest = _cpp_manifest(
-                    transport="inline",
+                    transport=transport,
                     source="array_source" if shape == "single" else "burst_array_source",
                     sink="array_echo",
                     client=client,
@@ -272,15 +276,36 @@ class TestCppStepCodec:
         assert python_hash != c_hash
         assert python_bytes.replace(python_hash.encode(), c_hash.encode()) == c_bytes
 
-    def test_c_client_refuses_an_shm_channel_as_a_manifest_error(
+    def test_c_client_carries_a_legacy_manifest_without_slots(
         self, run_sil, tmp_path
     ):
-        manifest = _cpp_manifest(
-            transport="shm", source="array_source", sink="array_echo", client="c"
-        )
-        proc = run_sil(manifest.write(tmp_path / "shm.json").path)
-        assert proc.returncode == 2, proc.stderr
-        assert "shm Channels need a later client" in proc.stderr
+        """A legacy Manifest offers protocol 1 and one slot; a burst then
+        uses slot 0 and the inline fallback (#445)."""
+        recordings = {}
+        for client in CLIENTS:
+            manifest = _cpp_manifest(
+                transport="shm", source="burst_array_source", sink="array_echo",
+                client=client,
+            )
+            document = manifest.to_doc()
+            for channel in document["channels"].values():
+                del channel["slots"]
+            path = tmp_path / f"legacy-{client}.json"
+            path.write_text(
+                json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
+            )
+
+            proc = run_sil(path)
+
+            assert proc.returncode == 0, proc.stderr
+            assert _recorded_message_ids(proc.mcap_path, "mirror") == [0, 1, 2, 3]
+            recordings[client] = (
+                read_mcap(proc.mcap_path)[0]["manifest_hash"],
+                proc.mcap_path.read_bytes(),
+            )
+        python_hash, python_bytes = recordings["python"]
+        c_hash, c_bytes = recordings["c"]
+        assert python_bytes.replace(python_hash.encode(), c_hash.encode()) == c_bytes
 
     def test_legacy_manifest_without_slots_offers_protocol_one(
         self, run_sil, tmp_path
@@ -341,8 +366,9 @@ class TestCppStepCodec:
         )
         assert len(_recorded_message_ids(shm_proc.mcap_path, "mirror")) >= 3
 
+    @pytest.mark.parametrize("client", CLIENTS)
     def test_legacy_participant_negotiates_one_slot_over_multislot_manifest(
-        self, run_sil, tmp_path
+        self, run_sil, tmp_path, client
     ):
         """An absent ready.protocol keeps the established one-slot wire."""
         log_path = tmp_path / "protocol.json"
@@ -352,10 +378,7 @@ class TestCppStepCodec:
         m.add_channel("right", schema="big.Payload")
         m.add_process(
             "source",
-            command=[
-                sys.executable,
-                str(ROOT / "tests" / "participants" / "multi_channel_burst_source.py"),
-            ],
+            command=_participant_command(client, "multi_channel_burst_source"),
             step_period_ns=10_000_000,
             publishes=["left", "right"],
         )
@@ -390,8 +413,9 @@ class TestCppStepCodec:
                 for item in left_items[1:]
             )
 
+    @pytest.mark.parametrize("client", CLIENTS)
     def test_cpp_input_wire_uses_declared_slots_then_inline_fallback(
-        self, run_sil, tmp_path
+        self, run_sil, tmp_path, client
     ):
         """Protocol 2 uses both declared slots without changing Publish order."""
         log_path = tmp_path / "protocol-v2.json"
@@ -401,10 +425,7 @@ class TestCppStepCodec:
         m.add_channel("right", schema="big.Payload")
         m.add_process(
             "source",
-            command=[
-                sys.executable,
-                str(ROOT / "tests" / "participants" / "multi_channel_burst_source.py"),
-            ],
+            command=_participant_command(client, "multi_channel_burst_source"),
             step_period_ns=10_000_000,
             publishes=["left", "right"],
         )
@@ -451,23 +472,20 @@ class TestCppStepCodec:
                 for item in left_items[2:]
             )
 
+    @pytest.mark.parametrize("client", CLIENTS)
     @pytest.mark.parametrize(
         ("mode", "diagnostic"),
         [("stale", "stale arena"), ("capacity", "arena len exceeds capacity")],
     )
     def test_malformed_arena_output_is_a_runtime_failure(
-        self, run_sil, tmp_path, mode, diagnostic
+        self, run_sil, tmp_path, mode, diagnostic, client
     ):
         m = Manifest(duration_ns=10_000_000)
         m.add_schemas(ARRAY_SCHEMAS)
         m.add_channel("payload", schema="big.Payload", transport="shm")
         m.add_process(
             "fault",
-            command=[
-                sys.executable,
-                str(ROOT / "tests" / "participants" / "protocol_fault.py"),
-                mode,
-            ],
+            command=_participant_command(client, "protocol_fault", mode),
             step_period_ns=10_000_000,
             publishes=["payload"],
         )
