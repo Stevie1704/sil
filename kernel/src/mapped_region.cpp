@@ -4,11 +4,48 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <utility>
 #include <vector>
 
 namespace sil {
+
+namespace {
+
+std::string failed(const char *call, const std::string &path, int error) {
+  return std::string(call) + " failed for '" + path + "': " +
+         std::strerror(error);
+}
+
+// Gives the file `size` bytes with their blocks reserved, so that a write
+// through the mapping cannot find the file system full. A sparse file gets its
+// blocks only at the first write, and on Linux a full file system then gives
+// SIGBUS. Answers 0 or the error, and sets `call` to the call that failed.
+int reserve(int fd, size_t size, const char *&call) {
+#if defined(__APPLE__)
+  // On a full APFS volume a sparse mapping gave no SIGBUS and no msync error
+  // (#432): the Run passed, and the bytes past the free space were only in
+  // memory. F_PREALLOCATE gives ENOSPC instead, before the Run starts. macOS
+  // has no posix_fallocate. F_PREALLOCATE reserves the blocks past the end of
+  // the file; ftruncate then makes them part of the file. A file system
+  // without F_PREALLOCATE keeps the sparse file, as before.
+  call = "fcntl(F_PREALLOCATE)";
+  fstore_t store{F_ALLOCATEALL, F_PEOFPOSMODE, 0, off_t(size), 0};
+  if (size > 0 && fcntl(fd, F_PREALLOCATE, &store) == -1 && errno != ENOTSUP)
+    return errno;
+  call = "ftruncate";
+  return ftruncate(fd, off_t(size)) == 0 ? 0 : errno;
+#else
+  // posix_fallocate also sets the size. It answers the error code and does not
+  // set errno.
+  call = "posix_fallocate";
+  return size > 0 ? posix_fallocate(fd, 0, off_t(size)) : 0;
+#endif
+}
+
+}  // namespace
 
 MappedRegion::~MappedRegion() { release(); }
 
@@ -49,19 +86,20 @@ MappedRegion MappedRegion::create(const std::string &prefix, size_t size,
   // descriptor.
   region.fd_ = mkostemp(path.data(), O_CLOEXEC);
   if (region.fd_ < 0) {
-    error = "mkostemp failed";
+    error = failed("mkostemp", tpl, errno);
     return region;
   }
   region.path_ = path.data();
-  if (ftruncate(region.fd_, off_t(size)) != 0) {
-    error = "ftruncate failed";
+  const char *call = nullptr;
+  if (const int reserve_error = reserve(region.fd_, size, call)) {
+    error = failed(call, region.path_, reserve_error);
     region.release();
     return region;
   }
   void *base =
       mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, region.fd_, 0);
   if (base == MAP_FAILED) {
-    error = "mmap failed";
+    error = failed("mmap", region.path_, errno);
     region.release();
     return region;
   }

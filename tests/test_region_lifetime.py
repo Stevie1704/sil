@@ -6,7 +6,10 @@ run, not after a run that fails halfway through mapping them, and not after a
 run that fails once the participants are already live.
 """
 
+import contextlib
+import errno
 import os
+import subprocess
 import sys
 
 import pytest
@@ -145,3 +148,82 @@ class TestRegionLifetime:
         )
         assert proc.returncode == 1, proc.stderr
         assert "participant 'sink': clock region: mkostemp failed" in proc.stderr
+        assert os.strerror(errno.ENOENT) in proc.stderr
+
+
+# 64 MiB: larger than the small file system below on both platforms.
+LARGE_SCHEMAS = {
+    "big.Large": {"fields": [{"name": "bulk", "type": "u8", "count": 64 << 20}]}
+}
+
+
+@contextlib.contextmanager
+def small_file_system(tmp_path):
+    """A 20 MiB file system, and the command prefix that sees it mounted.
+
+    macOS mounts an APFS disk image without privileges. Linux mounts a tmpfs
+    in a user and mount namespace. The test skips when the host allows neither.
+    """
+    mount = tmp_path / "small"
+    mount.mkdir()
+    if sys.platform == "darwin":
+        image = tmp_path / "small.dmg"
+        made = subprocess.run(
+            ["hdiutil", "create", "-size", "20m", "-fs", "APFS",
+             "-volname", "silsmall", str(image)],
+            capture_output=True, text=True,
+        )
+        attached = made.returncode == 0 and subprocess.run(
+            ["hdiutil", "attach", "-nobrowse", "-mountpoint", str(mount),
+             str(image)],
+            capture_output=True, text=True,
+        ).returncode == 0
+        if not attached:
+            pytest.skip("cannot mount a disk image without privileges")
+        try:
+            yield mount, []
+        finally:
+            subprocess.run(["hdiutil", "detach", "-force", str(mount)],
+                           capture_output=True)
+        return
+    prefix = [
+        "unshare", "--user", "--map-root-user", "--mount", "sh", "-c",
+        'mount -t tmpfs -o size=20m tmpfs "$1" && shift && exec "$@"', "sh",
+        str(mount),
+    ]
+    try:
+        probe = subprocess.run([*prefix, "true"], capture_output=True, text=True)
+    except FileNotFoundError:
+        pytest.skip("no unshare command")
+    if probe.returncode != 0:
+        pytest.skip(f"cannot mount a tmpfs without privileges: {probe.stderr}")
+    yield mount, prefix
+
+
+def test_an_arena_larger_than_the_temp_file_system_fails_at_startup(
+    sil_run, tmp_path
+):
+    # The blocks are reserved when the Arena is created. A sparse Arena would
+    # get them at the first write through the mapping, and a full file system
+    # then ends the runner on Linux with SIGBUS and no diagnostic.
+    m = Manifest(duration_ns=30_000_000)
+    m.add_schemas(LARGE_SCHEMAS)
+    m.add_channel("large", schema="big.Large", transport="shm")
+    m.add_process(
+        "sink",
+        command=participant("array_echo.py"),
+        step_period_ns=10_000_000,
+        subscribes=[SubscriberRoute("large", capacity=COMPAT_ROUTE_CAPACITY)],
+    )
+    manifest = m.write(tmp_path / "m.json").path
+    with small_file_system(tmp_path) as (mount, prefix):
+        proc = subprocess.run(
+            [*prefix, str(sil_run), str(manifest), "-o",
+             str(tmp_path / "out.mcap")],
+            capture_output=True, text=True, cwd=tmp_path,
+            env={**os.environ, "TMPDIR": str(mount)},
+        )
+        assert leftovers(mount) == []
+    assert proc.returncode == 2, proc.stderr
+    assert "participant 'sink' channel 'large': arena: " in proc.stderr
+    assert os.strerror(errno.ENOSPC) in proc.stderr
