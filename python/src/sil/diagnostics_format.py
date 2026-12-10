@@ -49,7 +49,7 @@ def format_value(unit: str, value) -> str:
 def provenance_mode(values: dict) -> str:
     """The policy of a report's `configuration` or `policy` member. A report
     without the member predates the option, when every Run was full (docs/
-    running.md, "Provenance side-car"). Null means that it cannot be known."""
+    provenance.md, "Provenance side-car"). Null means that it cannot be known."""
     if "provenance_mode" not in values:
         return LEGACY_PROVENANCE_MODE
     return values["provenance_mode"] or "unknown"

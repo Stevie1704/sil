@@ -1,7 +1,7 @@
 """The documented managed-platform example (#329) runs and says what it must.
 
 Expected digests come from `hashlib` over the files on disk. The expected
-state of each digest comes from the table in docs/running.md.
+state of each digest comes from the table in docs/provenance.md.
 """
 
 from __future__ import annotations

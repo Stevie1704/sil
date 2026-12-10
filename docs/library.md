@@ -94,7 +94,7 @@ with cycle 1. A new Run starts new processes.
 
 On every path, the runner reaps the adapter process and its cooperative
 descendants, and removes the Run working directory and the mapped regions
-([Process participant descendants](running.md#process-participant-descendants)).
+([Process participant descendants](process-participants.md#process-participant-descendants)).
 
 **stdout.** The Step protocol owns stdout. Before the library loads, the
 adapter moves the protocol to a private descriptor and points descriptor 1
@@ -288,7 +288,7 @@ the Run.
 A Native library must take time only from the `now_ns` argument of its Task
 or from `sil_api_v1.now_ns`. Put a library that reads the clock in a Process
 participant with `shim=True`. The shim answers only the intercepted calls in
-[Virtual clock shim](running.md#virtual-clock-shim-for-opaque-posix-vecus).
+[Virtual clock shim](process-participants.md#virtual-clock-shim-for-opaque-posix-vecus).
 The library must also behave deterministically in all other respects.
 
 ### Native participant alternative
