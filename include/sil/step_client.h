@@ -54,7 +54,8 @@ typedef enum sil_step_failure {
    * reports a Manifest error (exit 2). */
   SIL_STEP_FAIL_MANIFEST,
   /* The participant accepted the contract, but its own work failed. The
-   * kernel reports a Run failure (exit 1). */
+   * kernel reports a Run failure (exit 1). This is the class of an `init`
+   * failure that does not call `sil_step_fail`. */
   SIL_STEP_FAIL_RUN
 } sil_step_failure;
 

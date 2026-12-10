@@ -397,6 +397,33 @@ static void test_init_failure_keeps_its_class_and_reason(void) {
                     "\"reason\":\"init \\\"refused\\\"\"}\n") == 0);
 }
 
+static int fail_init_silently(sil_step_client *client, const char *name,
+                              const sil_step_channel *channels, size_t count,
+                              void *user) {
+  (void)client, (void)name, (void)channels, (void)count, (void)user;
+  return 1;
+}
+
+/* Like the Python endpoint: only a deliberate rejection is a Manifest
+ * error. */
+static void test_init_failure_without_a_class_is_a_run_failure(void) {
+  FILE *in = tmpfile();
+  FILE *response = tmpfile();
+  CHECK(in != NULL && response != NULL);
+  if (in == NULL || response == NULL) return;
+  fputs(INIT_X_Y SHUTDOWN, in);
+  rewind(in);
+  sil_step_callbacks callbacks = {fail_init_silently, NULL, NULL};
+  CHECK(sil_step_run(in, response, &callbacks) == 0);
+  char out[256];
+  rewind(response);
+  out[fread(out, 1, sizeof out - 1, response)] = '\0';
+  CHECK(strcmp(out, "{\"op\":\"fail\",\"failure\":\"run\","
+                    "\"reason\":\"on_init failed\"}\n") == 0);
+  fclose(in);
+  fclose(response);
+}
+
 int main(void) {
   test_base64_round_trips_each_group_length();
   test_unknown_keys_are_skipped();
@@ -407,6 +434,7 @@ int main(void) {
   test_protocol_one_writes_no_slot_index();
   test_arena_inputs_that_do_not_hold_their_message_fail();
   test_init_failure_keeps_its_class_and_reason();
+  test_init_failure_without_a_class_is_a_run_failure();
   if (failures != 0) {
     fprintf(stderr, "%d check(s) failed\n", failures);
     return 1;

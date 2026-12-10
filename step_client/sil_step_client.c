@@ -782,7 +782,9 @@ static outcome handle_line(sil_step_client *client,
 
 int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks) {
   static const sil_step_callbacks none = {NULL, NULL, NULL};
-  sil_step_client client = {.out = out};
+  /* Like the Python endpoint: only a deliberate rejection at `init` is a
+   * Manifest error, so an on_init failure without a class is a Run failure. */
+  sil_step_client client = {.out = out, .failure = SIL_STEP_FAIL_RUN};
   outcome result = CONTINUE;
   while (result == CONTINUE) {
     int read = read_line(in, &client.line);
