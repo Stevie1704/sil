@@ -13,6 +13,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from sil.manifest import Manifest, SubscriberRoute
 
 from conftest import COMPAT_ROUTE_CAPACITY, ROOT
@@ -112,9 +114,8 @@ def close_stdio():
 
 def test_a_runner_without_stdio_gives_the_participant_working_stdio(
         sil_run, tmp_path):
-    # #430: with 0, 1 and 2 closed, the runner's pipes can take those
-    # numbers. The participant must still get its pipes as stdin, stdout and
-    # stderr, and nothing else.
+    # #430: with 0, 1 and 2 closed, the participant must still get its pipes
+    # as stdin, stdout and stderr, and nothing else.
     report = tmp_path / "descriptors.json"
     stdio = tmp_path / "stdio.json"
     proc = subprocess.run(
@@ -125,3 +126,32 @@ def test_a_runner_without_stdio_gives_the_participant_working_stdio(
     assert json.loads(report.read_text()) == {}
     assert json.loads(stdio.read_text()) == {
         "0": "fifo", "1": "fifo", "2": "fifo"}
+
+
+def run_without(sil_run, manifest_path, out, closed):
+    def close_descriptors():
+        for fd in closed:
+            os.close(fd)
+    return subprocess.run(
+        [str(sil_run), str(manifest_path), "-o", str(out)],
+        cwd=out.parent, preexec_fn=close_descriptors,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+@pytest.mark.parametrize("closed", [(2,), (1, 2), (0, 1, 2)])
+def test_a_runner_with_closed_stdio_writes_its_output_nowhere_else(
+        sil_run, tmp_path, closed):
+    # The probe writes a line to its stderr, and the runner forwards it to its
+    # own stderr. With a closed standard descriptor, the Recording or a pipe
+    # can take that number, and the forwarded line goes there.
+    report = tmp_path / "descriptors.json"
+    stdio = tmp_path / "stdio.json"
+    path = manifest(tmp_path / "m.json", report, str(stdio))
+    (tmp_path / "normal").mkdir()
+    (tmp_path / "closed").mkdir()
+    normal = run_without(sil_run, path, tmp_path / "normal" / "run.mcap", ())
+    assert normal.returncode == 0
+    proc = run_without(sil_run, path, tmp_path / "closed" / "run.mcap", closed)
+    assert proc.returncode == 0
+    assert ((tmp_path / "closed" / "run.mcap").read_bytes()
+            == (tmp_path / "normal" / "run.mcap").read_bytes())

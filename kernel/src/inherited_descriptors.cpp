@@ -51,6 +51,16 @@ bool mark_listed_descriptors() {
 
 namespace sil {
 
+bool open_closed_standard_descriptors() noexcept {
+  for (int fd = 0; fd < kFirstInherited; ++fd) {
+    if (fcntl(fd, F_GETFD) != -1 || errno != EBADF) continue;
+    // open takes the lowest free number. The lower standard descriptors are
+    // open now, so that number is fd.
+    if (open("/dev/null", O_RDWR) < 0) return false;
+  }
+  return true;
+}
+
 bool close_inherited_descriptors_on_exec() noexcept {
 #if defined(__linux__) && defined(CLOSE_RANGE_CLOEXEC)
   // Linux 5.11 and glibc 2.34. An older kernel fails with ENOSYS or EINVAL.

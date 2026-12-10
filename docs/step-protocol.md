@@ -33,7 +33,9 @@ descriptor that the runner inherits, so a conforming participant does not
 use one.
 
 The child gets these three descriptors also when the runner itself starts
-with stdin, stdout or stderr closed. The child starts with the default
+with stdin, stdout or stderr closed. The runner then opens `/dev/null` on each
+closed one at start, so its own output cannot go into the Recording or a pipe.
+The child starts with the default
 `SIGPIPE` disposition, although the runner ignores `SIGPIPE`; the runner
 leaves the other signal dispositions as they are. Compatibility: the protocol
 lines do not change. A child used to start with `SIGPIPE` ignored, so a write
