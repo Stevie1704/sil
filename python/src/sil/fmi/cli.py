@@ -120,7 +120,7 @@ def _participant(args: argparse.Namespace) -> StepParticipant:
         if declared:
             return _Rejection(
                 f"{argument} describes a group of connected FMUs, and this "
-                f"participant declares no --instance"
+                f"participant declares no --instance <name> <path>"
             )
     if args.fmu is None:
         return _Rejection(

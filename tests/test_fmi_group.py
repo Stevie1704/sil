@@ -665,6 +665,17 @@ class TestGroupsRejectedBeforeStepping:
         with pytest.raises(ManifestError, match=re.escape("--instance <name> <path>")):
             rejection.on_init(init_line({}, SCHEMAS))
 
+    @pytest.mark.parametrize("argv", [
+        ["--connect", "node1.CanChannel=bus.Node1"],
+        ["--bus-profile", CAN_PROFILE],
+    ], ids=["connect", "bus-profile"])
+    def test_a_group_option_without_an_instance_names_the_declaration_form(self, argv):
+        rejection = _participant(_arguments(argv))
+        with pytest.raises(ManifestError, match=re.escape(
+                f"{argv[0]} describes a group of connected FMUs")) as raised:
+            rejection.on_init(init_line({}, SCHEMAS))
+        assert "--instance <name> <path>" in str(raised.value)
+
     @pytest.mark.parametrize("name,reason", [
         ("a/b", "carries a '/'"),
         ("..", "carries a '.'"),
@@ -683,7 +694,8 @@ class TestGroupsRejectedBeforeStepping:
         participant = FmuGroupParticipant(
             [(str(escape), "x.fmu")], profile=CAN_PROFILE
         )
-        with pytest.raises(ManifestError, match="carries a '/'"):
+        with pytest.raises(ManifestError, match=re.escape(
+                f"instance {str(escape)!r} carries a '/'")):
             participant.on_init(init_line({}, SCHEMAS))
         assert not escape.exists()
 
