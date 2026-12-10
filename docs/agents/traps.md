@@ -62,8 +62,9 @@ the fix. Remove an entry when it is no longer true.
   initial library list`. Cause: the Clock shim is preloaded (`LD_PRELOAD`)
   into a Process participant such as Python, or a fixture library is loaded
   into Python through `ctypes`; that process has no ASan runtime. Fix: keep
-  such tests out of the `sanitize` job in `ci.yml`. Its comment names the
-  excluded tests. macOS does not show this failure.
+  such tests off the ASan build. The `sanitize` job in `ci.yml` runs the
+  Clock shim tests on a UBSan-only build, which has no such check; its
+  comment names the tests. macOS does not show this failure.
 - **LeakSanitizer reports Participant state.** Symptom: `sil-run` from an
   ASan build exits 1 with a leak allocated in `sil_participant_init`. Cause:
   the Native ABI has no teardown call, so this state lives until exit. Fix:

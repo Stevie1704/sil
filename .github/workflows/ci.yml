@@ -290,11 +290,11 @@ jobs:
   # ASan and UBSan on the kernel, the Clock shim and the source-scope observer
   # (#438). It runs in parallel to `test` and does not gate the Docker build.
   # The pytest subset drives sil-run with Native participants, Arenas and the
-  # source-scope observer. Excluded: Runs that preload the Clock shim (the
-  # ClockShim test classes, tests/test_clock_shim.py,
-  # tests/test_region_lifetime.py). An ASan shim preloaded
-  # into an uninstrumented process such as Python stops at load ("ASan runtime
-  # does not come first"), see docs/agents/traps.md. Tests that load fixture
+  # source-scope observer. Runs that preload the Clock shim (the ClockShim
+  # test classes, tests/test_clock_shim.py, tests/test_region_lifetime.py)
+  # use a second, UBSan-only build: an ASan shim preloaded into an
+  # uninstrumented process such as Python stops at load ("ASan runtime does
+  # not come first"), see docs/agents/traps.md. Tests that load fixture
   # libraries into Python through ctypes are not in the subset for the same
   # reason. tests/lsan_suppressions.txt says why Participant state may leak.
   sanitize:
@@ -362,3 +362,24 @@ jobs:
             tests/test_failure_report.py \
             tests/test_source_scope_capture.py \
             tests/test_source_scope_contract.py
+
+      # UBSan needs no runtime first in the library list, so this shim can be
+      # preloaded into Python. Only the targets that the shim tests run.
+      - name: Build the Clock shim and the runner with UBSan only
+        run: |
+          cmake -S . -B build-ubsan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-ubsan -j "$(getconf _NPROCESSORS_ONLN)" \
+            --target sil-run sil_clock_shim sil_clock_probe sil_thread_probe
+
+      - name: Run the Clock shim tests under UBSan
+        env:
+          SIL_SKIP_BUILD: "1"
+          SIL_BUILD_DIR: ${{ github.workspace }}/build-ubsan
+        run: |
+          .venv/bin/python -m pytest -v -rs -o faulthandler_timeout=600 \
+            -k "ClockShim or clock_shim or region_lifetime" \
+            tests/test_clock_shim.py \
+            tests/test_region_lifetime.py \
+            tests/test_run_boundary.py

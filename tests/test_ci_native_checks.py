@@ -62,3 +62,17 @@ def test_lsan_suppressions_do_not_cover_kernel_allocations():
     rules = [line for line in suppressions.splitlines()
              if line and not line.startswith("#")]
     assert rules == ["leak:sil_participant_init"]
+
+
+def test_sanitizer_job_runs_the_clock_shim_tests_on_a_ubsan_only_build():
+    # An ASan shim cannot enter the uninstrumented processes it is preloaded
+    # into (docs/agents/traps.md); UBSan needs no runtime first in line.
+    steps = workflow_jobs("ci.yml")["sanitize"].split("\n      - ")
+    build = next(step for step in steps if "-B build-ubsan" in step)
+    assert "-fsanitize=undefined -fno-sanitize-recover=all" in build
+    assert "address" not in build
+    run = next(step for step in steps
+               if "SIL_BUILD_DIR: ${{ github.workspace }}/build-ubsan" in step)
+    for selected in ("tests/test_clock_shim.py", "tests/test_region_lifetime.py",
+                     "ClockShim"):
+        assert selected in run, selected
