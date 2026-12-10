@@ -16,6 +16,7 @@ on:
       - 'kernel/src/main.cpp'
       - 'kernel/src/run_diagnostics.*'
       - 'kernel/src/process_participant.cpp'
+      - 'kernel/src/process_spawn.*'
       - 'kernel/src/owned_directory.*'
       - 'kernel/src/diagnostics_launcher.c'
       - 'proofs/profiling/workload.py'

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -26,6 +27,7 @@
 #include "clock_shim.hpp"
 #include "copy_counters.hpp"
 #include "owned_directory.hpp"
+#include "process_spawn.hpp"
 #include "run_diagnostics.hpp"
 #include "run_signal.hpp"
 
@@ -148,25 +150,6 @@ std::string participant_directory_name(const std::string &name) {
     encoded.push_back(hex[ch & 0x0f]);
   }
   return encoded;
-}
-
-// A pipe whose two ends close on exec. A child keeps only the ends that it
-// moves onto stdin, stdout and stderr with dup2. No later sibling gets them.
-bool close_on_exec_pipe(int fds[2]) {
-#ifdef __linux__
-  return pipe2(fds, O_CLOEXEC) == 0;
-#else
-  // macOS has no pipe2. Kernel code forks only from this thread, so a fork
-  // between pipe and fcntl can come only from a thread of a Native
-  // participant.
-  if (pipe(fds) != 0) return false;
-  if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 &&
-      fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0)
-    return true;
-  close(fds[0]);
-  close(fds[1]);
-  return false;
-#endif
 }
 
 // The failure report keeps the last lines of a child's stderr. The byte
@@ -526,23 +509,19 @@ void ProcessParticipant::setup_clock_region() {
                              : SIL_SLEEP_IMMEDIATE;
   region->thread_policy = shim_thread_policy(thread_policy_);
 
-  // Resolve the shim library path here, in the parent: inject_shim_env runs
-  // between fork and exec, where allocation and filesystem canonicalization are
-  // not async-signal-safe, so nothing heavier than setenv may happen there.
   shim_lib_ = clock_shim_library_path().string();
 }
 
-void ProcessParticipant::inject_shim_env() const {
-  // Runs in the forked child before exec. Both strings are already built in the
-  // parent (setup_clock_region), so this only calls setenv — names the region
-  // file and preloads the shim so the child's own POSIX clock reads are
-  // interposed. LD_PRELOAD (Linux) / DYLD_INSERT_LIBRARIES (macOS): the same
-  // split the shim's unit tests use.
-  setenv(SIL_CLOCK_REGION_ENV, clock_region_.path().c_str(), 1);
+std::vector<std::string> ProcessParticipant::shim_environment() const {
+  // Names the region file and preloads the shim, so the child's own POSIX
+  // clock reads are interposed. Each replaces an inherited value, as setenv
+  // did. LD_PRELOAD (Linux) / DYLD_INSERT_LIBRARIES (macOS): the same split
+  // the shim's unit tests use.
+  return {std::string(SIL_CLOCK_REGION_ENV) + "=" + clock_region_.path(),
 #if defined(__APPLE__)
-  setenv("DYLD_INSERT_LIBRARIES", shim_lib_.c_str(), 1);
+          "DYLD_INSERT_LIBRARIES=" + shim_lib_};
 #else
-  setenv("LD_PRELOAD", shim_lib_.c_str(), 1);
+          "LD_PRELOAD=" + shim_lib_};
 #endif
 }
 
@@ -635,78 +614,35 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
     if (arenas_.max_slots() > 1) protocol_ = kIndexedSlotsProtocol;
     const int offered_protocol = protocol_;
 
-    int to_child[2], from_child[2], child_errors[2], group_ready[2];
-    if (!close_on_exec_pipe(to_child) || !close_on_exec_pipe(from_child) ||
-        !close_on_exec_pipe(child_errors) || !close_on_exec_pipe(group_ready))
-      throw failure(FailureCategory::Spawn,
-                    "participant '" + name + "': pipe failed");
+    // Everything the child reads between fork and exec is built here, in
+    // the parent (#430).
+    std::vector<std::string> argv;
+    // A profiler's launch adapter (sil-run-diagnostics only; null in
+    // sil-run). It execs the command, so the PID stays this child's.
+    if (const std::string *wrapper = diagnostics::launch_wrapper(name))
+      argv.push_back(*wrapper);
+    argv.insert(argv.end(), command.begin(), command.end());
+    const ChildLaunch launch{
+        std::move(argv),
+        environment_with(shimmed ? shim_environment()
+                                 : std::vector<std::string>{}),
+        working_directory_->path().string()};
 
     const diagnostics::SpawnTime forked;
-    pid_ = fork();
-    if (pid_ < 0)
+    const SpawnedChild child = spawn_child(launch);
+    if (child.pid < 0)
       throw failure(FailureCategory::Spawn,
-                    "participant '" + name + "': fork failed");
-    if (pid_ == 0) {
-      // Keep every descendant in a group owned by this Process participant.
-      // Set the group before all other pre-exec work, then tell the parent.
-      // A failure uses the same child-start failure path as chdir/exec below.
-      close(group_ready[0]);
-      if (setpgid(0, 0) != 0) {
-        perror("sil: setpgid participant");
-        _exit(127);
-      }
-      (void)!write(group_ready[1], "", 1);
-      close(group_ready[1]);
-      dup2(to_child[0], STDIN_FILENO);
-      dup2(from_child[1], STDOUT_FILENO);
-      dup2(child_errors[1], STDERR_FILENO);
-      close(to_child[0]);
-      close(to_child[1]);
-      close(from_child[0]);
-      close(from_child[1]);
-      close(child_errors[0]);
-      close(child_errors[1]);
-      if (chdir(working_directory_->path().c_str()) != 0) {
-        perror("sil: chdir participant");
-        _exit(127);
-      }
-      if (shimmed) inject_shim_env();
-      std::vector<char *> argv;
-      // A profiler's launch adapter (sil-run-diagnostics only; null in
-      // sil-run). It execs the command, so the PID stays this child's.
-      if (const std::string *wrapper = diagnostics::launch_wrapper(name))
-        argv.push_back(const_cast<char *>(wrapper->c_str()));
-      for (const std::string &arg : command)
-        argv.push_back(const_cast<char *>(arg.c_str()));
-      argv.push_back(nullptr);
-      execvp(argv[0], argv.data());
-      perror("sil: exec participant");
-      _exit(127);
-    }
-    // Wait until the child has its group, so nothing can signal the group
-    // before it exists. Only the child calls setpgid. If the parent also calls
-    // it, the two calls can race on macOS, and both can fail with EPERM
-    // (issue #289). EOF instead of the byte means the child exited first.
-    // That needs no action here: the next exchange finds the dead child.
-    close(group_ready[1]);
-    for (;;) {
-      char group_ready_byte;
-      if (read(group_ready[0], &group_ready_byte, 1) < 0 && errno == EINTR)
-        continue;
-      break;
-    }
-    close(group_ready[0]);
-    close(to_child[0]);
-    close(from_child[1]);
-    close(child_errors[1]);
-    child_stdin_ = to_child[1];
+                    "participant '" + name + "': " + child.failed_call +
+                        " failed: " + std::strerror(child.error));
+    pid_ = child.pid;
+    child_stdin_ = child.stdin_fd;
     // Non-blocking, so a child that stops reading cannot hold the runner in
     // a write: the write waits in the same poll loop as the read.
     (void)fcntl(child_stdin_, F_SETFL,
                 fcntl(child_stdin_, F_GETFL) | O_NONBLOCK);
-    child_stdout_ = from_child[0];
+    child_stdout_ = child.stdout_fd;
     // Non-blocking, so draining it never waits for a child that is quiet.
-    child_stderr_ = child_errors[0];
+    child_stderr_ = child.stderr_fd;
     (void)fcntl(child_stderr_, F_SETFL,
                 fcntl(child_stderr_, F_GETFL) | O_NONBLOCK);
     // A started child and all its descendants share this group. A child whose

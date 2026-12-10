@@ -17,6 +17,7 @@ on:
       - 'kernel/src/run_diagnostics.*'
       - 'kernel/src/observation_log.*'
       - 'kernel/src/process_participant.cpp'
+      - 'kernel/src/process_spawn.*'
       - 'kernel/src/engine.cpp'
       - 'kernel/src/owned_directory.*'
       - 'kernel/src/diagnostics_launcher.c'
