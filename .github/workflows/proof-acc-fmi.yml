@@ -7,6 +7,10 @@ name: proof-acc-fmi
 # correction before release; the README explains this deliberate scope.
 
 on:
+  # Weekly, so a moved or changed external input shows before an
+  # unrelated pull request fails on it. One day, one hour per proof.
+  schedule:
+    - cron: '17 9 * * 6'
   pull_request:
     paths:
       - 'proofs/acc-fmi/**'
