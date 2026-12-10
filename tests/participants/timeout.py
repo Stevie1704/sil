@@ -18,6 +18,7 @@ _SHUTDOWN_MODES = {
     "slow-exit",
     "chatty-exit",
     "ignore-shutdown",
+    "chatty-hang",
     "descendant-shutdown-hang",
 }
 _DESCENDANT_MODES = {
@@ -97,6 +98,11 @@ def _write_arena(arena: mmap.mmap, sequence: int) -> dict:
 
 def _shut_down(mode: str, observer: str | None) -> None:
     """Act on the `shutdown` line as `mode` says, then return to exit 0."""
+    if mode == "chatty-hang":
+        # Bytes in the stdout pipe, and stdout stays open: a runner that
+        # reads stdout until it is empty blocks in that read.
+        sys.stdout.write("late output\n")
+        sys.stdout.flush()
     if observer is not None and mode in _SHUTDOWN_MODES:
         # Tells a test that the shutdown wait is in progress.
         Path(f"{observer}.shutdown").write_text("shutdown received\n")
@@ -105,7 +111,7 @@ def _shut_down(mode: str, observer: str | None) -> None:
         time.sleep(3)
     elif mode == "chatty-exit":
         print(json.dumps({"op": "step_done", "out": []}), flush=True)
-    elif mode in {"ignore-shutdown", "descendant-shutdown-hang"}:
+    elif mode in {"ignore-shutdown", "chatty-hang", "descendant-shutdown-hang"}:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         _hang()
 

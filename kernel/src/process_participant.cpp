@@ -1192,13 +1192,12 @@ ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
 }
 
 void ProcessParticipant::discard_stdout() {
-  while (child_stdout_ >= 0) {
-    char buf[4096];
-    const ssize_t n = read(child_stdout_, buf, sizeof buf);
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    if (n <= 0) close_stdout();  // EOF or error: the loop ends.
-  }
+  // One read for each poll that reports stdout ready. The stdout pipe blocks,
+  // so a second read would wait for a child that keeps stdout open, and the
+  // deadline and the signal check would stop. EINTR goes back to the poll.
+  char buf[4096];
+  const ssize_t n = read(child_stdout_, buf, sizeof buf);
+  if (n <= 0 && !(n < 0 && errno == EINTR)) close_stdout();
 }
 
 void ProcessParticipant::close_stdout() {
