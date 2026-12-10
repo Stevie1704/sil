@@ -3,28 +3,18 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def ci_jobs() -> dict[str, str]:
-    """The text of each job in the ci workflow, by job id."""
-    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    body = text.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2]))
+from workflow_text import ROOT, dev_extra, workflow_jobs
 
 
 def dev_ruff_pin() -> str:
-    pyproject = (ROOT / "python" / "pyproject.toml").read_text()
-    match = re.search(r'"(ruff==[0-9.]+)"', pyproject)
-    assert match, "the dev extra must pin ruff exactly"
-    return match.group(1)
+    pins = [req for req in dev_extra() if re.fullmatch(r"ruff==[0-9.]+", req)]
+    assert pins, "the dev extra must pin ruff exactly"
+    return pins[0]
 
 
 def test_ci_lint_job_runs_make_lint_with_the_dev_ruff_pin():
-    job = ci_jobs()["lint"]
+    job = workflow_jobs("ci.yml")["lint"]
     assert "runs-on: ubuntu-24.04\n" in job
     assert "timeout-minutes: 5\n" in job
     # Only ruff, at the version that local `make venv` installs.

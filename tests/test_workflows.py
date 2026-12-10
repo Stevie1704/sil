@@ -4,16 +4,9 @@ import re
 from pathlib import Path
 
 import pytest
+from workflow_text import ROOT, WORKFLOWS_DIR, dev_extra, jobs, workflow_jobs
 
-ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-
-
-def jobs(workflow: str) -> dict[str, str]:
-    """The text of each job under `jobs:`, by job id."""
-    body = workflow.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([A-Za-z0-9_-]+):\n", body, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2]))
+WORKFLOWS = sorted(WORKFLOWS_DIR.glob("*.yml"))
 
 
 def jobs_without_timeout(workflow: str) -> list[str]:
@@ -48,9 +41,6 @@ def test_every_workflow_job_has_a_time_limit(path: Path):
     assert jobs_without_timeout(workflow) == []
 
 
-CI = ROOT / ".github" / "workflows" / "ci.yml"
-
-
 def floating_runner_labels(workflow: str) -> dict[str, str]:
     """Jobs whose `runs-on` is missing or names a moving `-latest` image."""
     found = {}
@@ -79,13 +69,6 @@ def test_every_job_names_a_pinned_runner_image(path: Path):
 DEV_LOCK = "python/requirements-dev.lock"
 
 
-def dev_extra() -> list[str]:
-    pyproject = (ROOT / "python" / "pyproject.toml").read_text()
-    match = re.search(r"^dev = \[(.*?)\]$", pyproject, flags=re.MULTILINE | re.DOTALL)
-    assert match, "python/pyproject.toml has no dev extra"
-    return re.findall(r'"([^"]+)"', match.group(1))
-
-
 def locked_pins() -> dict[str, str]:
     lock = (ROOT / DEV_LOCK).read_text()
     return dict(re.findall(r"^([a-z0-9-]+)==(\S+)", lock, flags=re.MULTILINE))
@@ -106,14 +89,14 @@ def test_the_gating_installs_use_the_dev_lock():
     makefile = (ROOT / "Makefile").read_text()
     assert re.search(rf'^\tuv pip install .*{constraint} -e "python/\[dev\]"$',
                      makefile, flags=re.MULTILINE)
-    ci = jobs(CI.read_text())
+    ci = workflow_jobs("ci.yml")
     assert constraint in ci["test"]
     # test-arm64 and test-macos install with `make venv`.
     assert "run: make venv" in ci["test-arm64"]
 
 
 def test_ci_tests_the_python_floor_and_the_newest_python():
-    job = jobs(CI.read_text())["python-versions"]
+    job = workflow_jobs("ci.yml")["python-versions"]
     assert re.search(r"^    timeout-minutes: 40$", job, flags=re.MULTILINE)
     assert re.search(r"^    runs-on: ubuntu-24.04$", job, flags=re.MULTILINE)
     # floor: bookworm's python3 (3.11.2) at the libc level that SUPPORT.md names.
@@ -130,7 +113,7 @@ def test_ci_tests_the_python_floor_and_the_newest_python():
 
 
 def test_ci_tests_the_macos_development_host_on_a_pinned_toolchain():
-    job = jobs(CI.read_text())["test-macos"]
+    job = workflow_jobs("ci.yml")["test-macos"]
     assert re.search(r"^    runs-on: macos-15$", job, flags=re.MULTILINE)
     assert re.search(r"^    timeout-minutes: 60$", job, flags=re.MULTILINE)
     # A runner image update must not change the SDK unseen (traps.md,

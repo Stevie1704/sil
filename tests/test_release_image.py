@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from release import PACKAGED_DOCS, main  # noqa: E402
+from workflow_text import WORKFLOWS_DIR, workflow_jobs  # noqa: E402
 
 INDEX = "sha256:" + "1" * 64
 AMD64 = "sha256:" + "a" * 64
@@ -147,7 +148,7 @@ def test_unreadable_image_index_is_refused(tmp_path: Path):
 
 
 def test_release_workflow_builds_each_platform_image_on_its_own_runner():
-    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    workflow = (WORKFLOWS_DIR / "release.yml").read_text()
     # A native build per architecture: no emulated build of the other one.
     assert "setup-qemu-action" not in workflow
     assert "--platform linux/amd64,linux/arm64" not in workflow
@@ -204,16 +205,8 @@ def test_image_index_check_refuses_a_digest_that_is_not_sha256(tmp_path: Path, c
     assert "'short'" in capsys.readouterr().err
 
 
-def release_jobs() -> dict[str, str]:
-    """The text of each job in the release workflow, by job id."""
-    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
-    body = text.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2]))
-
-
 def test_a_release_asks_for_one_approval_before_any_push():
-    jobs = release_jobs()
+    jobs = workflow_jobs("release.yml")
     assert [name for name, job in jobs.items() if "environment:" in job] == ["gate"]
     assert "environment:\n      name: release\n" in jobs["gate"]
     assert "Refuse to replace a published version" in jobs["gate"]
@@ -223,13 +216,13 @@ def test_a_release_asks_for_one_approval_before_any_push():
 
 
 def test_the_published_index_is_checked_without_the_local_image_store():
-    publish = release_jobs()["publish"]
+    publish = workflow_jobs("release.yml")["publish"]
     assert "docker image inspect" not in publish
     assert "--format '{{json .Image}}'" in publish
 
 
 def test_an_arm64_host_runs_the_arm64_image_of_the_version_tag():
-    job = release_jobs()["pull-arm64"]
+    job = workflow_jobs("release.yml")["pull-arm64"]
     assert "runs-on: ubuntu-24.04-arm\n" in job
     assert re.search(r"needs: \[.*\bpublish\b.*\]", job)
     runs = [line for line in job.splitlines() if "docker run" in line]
@@ -252,13 +245,13 @@ def test_image_index_with_docker_media_types_is_refused(tmp_path: Path, capsys):
 
 
 def test_the_platform_images_are_pushed_with_oci_media_types():
-    image = release_jobs()["image"]
+    image = workflow_jobs("release.yml")["image"]
     push = [line for line in image.splitlines() if "push-by-digest=true" in line]
     assert push and all("oci-mediatypes=true" in line for line in push)
 
 
 def test_each_architecture_builds_its_runtime_image_once():
-    jobs = release_jobs()
+    jobs = workflow_jobs("release.yml")
     builders = [name for name, job in jobs.items() if "--target runtime" in job]
     # The image matrix has one leg per architecture; verify builds no image.
     assert builders == ["image"]
@@ -281,7 +274,7 @@ def test_release_note_links_support_at_its_tag(tmp_path: Path):
 
 def release_trigger_paths() -> list[str]:
     """The `paths:` filter of the release workflow's pull_request trigger."""
-    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    text = (WORKFLOWS_DIR / "release.yml").read_text()
     trigger = text.split("\n  pull_request:\n", 1)[1].split("\n  push:\n", 1)[0]
     return re.findall(r"^      - '([^']+)'$", trigger, flags=re.MULTILINE)
 
@@ -306,7 +299,7 @@ def test_a_pull_request_runs_the_release_builds_only_when_it_changes_their_input
 
 
 def test_a_new_push_to_a_pull_request_cancels_its_release_run_but_never_a_tag_run():
-    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    text = (WORKFLOWS_DIR / "release.yml").read_text()
     header = text.split("\njobs:\n", 1)[0]
     assert ("concurrency:\n"
             "  group: release-${{ github.ref }}\n"
@@ -314,7 +307,7 @@ def test_a_new_push_to_a_pull_request_cancels_its_release_run_but_never_a_tag_ru
 
 
 def test_a_tag_publishes_only_a_commit_on_main_with_green_ci():
-    verify = release_jobs()["verify"]
+    verify = workflow_jobs("release.yml")["verify"]
     steps = verify.split("\n      - ")
     gate = next(step for step in steps if "merge-base --is-ancestor" in step)
     # It runs on a tag push, before any build and so before the approval.

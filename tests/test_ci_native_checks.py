@@ -1,28 +1,17 @@
 """The native-code gates in CI: warnings as errors and the sanitizer job (#438).
 
-These read the workflow as text, as tests/test_release_image.py does, so the
-suite needs no YAML parser.
+These read the workflow as text with tests/workflow_text.py.
 """
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
+from workflow_text import ROOT, workflow_jobs
 
-ROOT = Path(__file__).resolve().parents[1]
 WARNINGS_AS_ERRORS = "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
 
 
-def ci_jobs() -> dict[str, str]:
-    """The text of each job in the ci workflow, by job id."""
-    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    body = text.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2]))
-
-
 def test_each_build_job_treats_a_compiler_warning_as_an_error():
-    jobs = ci_jobs()
+    jobs = workflow_jobs("ci.yml")
     for name in ("test", "test-arm64", "test-macos"):
         assert WARNINGS_AS_ERRORS in jobs[name], name
 
@@ -47,7 +36,7 @@ def test_project_targets_compile_with_the_common_warnings():
 
 
 def test_sanitizer_job_runs_ctest_and_pytest_on_an_asan_ubsan_build():
-    job = ci_jobs()["sanitize"]
+    job = workflow_jobs("ci.yml")["sanitize"]
     assert "runs-on: ubuntu-24.04\n" in job
     assert "timeout-minutes: 45" in job
     # docs/agents/traps.md, "ASan on the ubuntu-26.04 runner".
