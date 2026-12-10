@@ -26,27 +26,31 @@ jobs:
       - name: Lint
         run: make lint
 
+  # The runner labels name a fixed image: a moving `-latest` label changed the
+  # interpreter of this job with no commit here (#439). 24.04 matches the
+  # arm64 job and the lint job.
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
 
-      - name: Set up Python environment
-        run: |
-          # tests/test_install_script.py creates venvs with pip, which needs
-          # ensurepip: Ubuntu ships it in python3-venv.
-          python3 -c "import ensurepip" 2>/dev/null ||
-            sudo apt-get install -y --no-install-recommends python3-venv
-          uv venv .venv
-          uv pip install -p .venv/bin/python -e "python/[dev]"
-
-      - name: Install the kernel build dependency
+      - name: Install the build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev
+          # tests/test_install_script.py creates venvs with pip, which needs
+          # ensurepip: Ubuntu ships it in python3-venv.
+          sudo apt-get install -y --no-install-recommends libssl-dev \
+            python3-venv
+
+      # The dev lock keeps this gating job on known versions (#439).
+      - name: Set up Python environment
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
 
       - name: Build kernel
         run: |
@@ -106,7 +110,7 @@ jobs:
   # This job builds the kernel and runs the C++ tests and the test suite.
   # Tests that need Linux skip, and `make test` prints each reason (-rs).
   test-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
