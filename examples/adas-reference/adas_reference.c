@@ -408,7 +408,9 @@ adas_ref_status adas_ref_advance(adas_ref_instance *instance, uint64_t t_ns,
 
   uint32_t mode;
   int32_t selected = ADAS_REF_NO_OBJECT;
-  object lead;
+  /* select_lead writes it before any read, but GCC 13 at -O2 cannot see
+   * that through the `found` flag (-Wmaybe-uninitialized). */
+  object lead = {0};
   if (!available(instance, t_ns)) {
     mode = ADAS_REF_MODE_SENSOR_UNAVAILABLE;
   } else {
