@@ -22,10 +22,15 @@ init line.
 
 The child gets three descriptors from the runner: stdin, stdout and stderr.
 All descriptors that the runner holds while it starts a participant close on
-exec. Thus the child does not get the Recording, the pipes of other
-participants, the Arena and clock-region files, or the diagnostics outputs.
-The child opens an Arena or the clock
-region by its path.
+exec. This includes the descriptors that the runner opens and the descriptors
+above stderr that the runner inherits from the process that started it: the
+runner marks the inherited ones close-on-exec at start. Thus the child does
+not get the Recording, the pipes of other participants, the Arena and
+clock-region files, the diagnostics outputs, or the `scopes/events.bin` of a
+`sil profile --collector scopes` capture. The child opens an Arena or the
+clock region by its path. Compatibility: this document never offered a
+descriptor that the runner inherits, so a conforming participant does not
+use one.
 
 Changing directory must not strand commands written for the earlier launch
 contract. Before the fork, the kernel resolves each command word that names a
