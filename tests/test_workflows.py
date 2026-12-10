@@ -55,7 +55,7 @@ def floating_runner_labels(workflow: str) -> dict[str, str]:
     """Jobs whose `runs-on` is missing or names a moving `-latest` image."""
     found = {}
     for name, job in jobs(workflow).items():
-        match = re.search(r"^    runs-on: (\S+)$", job, flags=re.MULTILINE)
+        match = re.search(r"^    runs-on: (.+)$", job, flags=re.MULTILINE)
         label = match.group(1) if match else "<none>"
         if label == "<none>" or label.endswith("-latest"):
             found[name] = label
@@ -67,10 +67,13 @@ def test_a_floating_runner_label_is_found():
     assert floating_runner_labels(fixture) == {"bounded": "ubuntu-latest"}
 
 
-def test_every_ci_job_names_a_pinned_runner_image():
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_job_names_a_pinned_runner_image(path: Path):
     # ubuntu-latest moved to 26.04 and changed the interpreter with no commit
-    # here (#439).
-    assert floating_runner_labels(CI.read_text()) == {}
+    # here (#439, #442).
+    workflow = path.read_text()
+    assert floating_runner_labels(workflow) == {}
+    assert not re.search(r"\w-latest\b", workflow)  # also in matrix values
 
 
 DEV_LOCK = "python/requirements-dev.lock"
@@ -153,3 +156,87 @@ def test_support_names_macos_as_a_development_host_without_support():
     for limit in ("release artifact", "determinism guarantee", "Clock shim",
                   "profiling", "not a valid bit comparison"):
         assert limit in tier, limit
+
+
+def unpinned_uses(workflow: str) -> list[str]:
+    """Each `uses:` that names a tag or branch, not a full commit SHA."""
+    refs = re.findall(r"^\s*(?:- )?uses: (\S+)", workflow, flags=re.MULTILINE)
+    return [ref for ref in refs if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", ref)]
+
+
+def test_a_tag_pinned_action_is_found():
+    fixture = FIXTURE + (
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n"
+    )
+    assert unpinned_uses(fixture) == ["actions/checkout@v4"]
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_action_is_pinned_by_commit_sha(path: Path):
+    # A moved tag must not run new code, least of all with release grants.
+    assert unpinned_uses(path.read_text()) == []
+
+
+def uv_versions(workflow: str) -> list[str]:
+    """The `version:` of each setup-uv step, or "<none>"."""
+    steps = re.findall(r"uses: astral-sh/setup-uv@.*\n((?:[ ]+(?!- )\S.*\n)*)", workflow)
+    versions = []
+    for step in steps:
+        match = re.search(r'^[ ]+version: "(\d+\.\d+\.\d+)"$', step, flags=re.MULTILINE)
+        versions.append(match.group(1) if match else "<none>")
+    return versions
+
+
+def test_a_setup_uv_step_without_a_version_is_found():
+    fixture = FIXTURE + (
+        "      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86\n"
+        "      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86\n"
+        "        with:\n"
+        '          version: "0.13.14"\n'
+    )
+    assert uv_versions(fixture) == ["<none>", "0.13.14"]
+
+
+def test_every_workflow_installs_one_pinned_uv_version():
+    # A new uv release must not change dependency resolution in every PR at once.
+    versions = {path.name: set(uv_versions(path.read_text())) for path in WORKFLOWS}
+    found = set().union(*versions.values())
+    assert "<none>" not in found, versions
+    assert len(found) == 1, versions
+
+
+def top_level(workflow: str, key: str) -> str | None:
+    """The text of a top-level `key:` block, or None."""
+    match = re.search(rf"^{key}:\n((?:  .*\n)+)", workflow, flags=re.MULTILINE)
+    return match.group(1) if match else None
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_workflow_grants_only_read_access_by_default(path: Path):
+    # Write grants belong to the jobs that need them (release.yml, docs-site.yml).
+    assert top_level(path.read_text(), "permissions") == "  contents: read\n"
+
+
+def test_dependabot_proposes_weekly_updates_of_the_action_pins():
+    config = (ROOT / ".github" / "dependabot.yml").read_text()
+    assert re.search(
+        r'- package-ecosystem: "github-actions"\n'
+        r'\s+directory: "/"\n'
+        r'\s+schedule:\n'
+        r'\s+interval: "weekly"\n', config)
+
+
+CANCEL_ON_PR ="  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+# A shared group also cancels a pending run, so only a pull request shares
+# one: each run on main keeps its `ci` result for the release tag gate.
+PR_GROUP = "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+# Pages publishes only the newest main; a tag run of release.yml has its own ref.
+REF_GROUPED = {"docs-site.yml", "release.yml"}
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_a_new_pull_request_push_cancels_only_its_superseded_run(path: Path):
+    key = "${{ github.ref }}" if path.name in REF_GROUPED else PR_GROUP
+    expected = f"  group: {path.stem}-{key}\n{CANCEL_ON_PR}"
+    assert top_level(path.read_text(), "concurrency") == expected

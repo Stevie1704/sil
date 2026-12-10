@@ -31,11 +31,18 @@ on:
       - 'python/src/sil/**'
       - '.github/workflows/proof-fmi-ls-bus.yml'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-fmi-ls-bus-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   proof:
     # Native linux/amd64 — the machine class the release supports, and the one
     # the fixture's compiled binaries are built for.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Bounded, because an acceptance job that hangs is a job nobody trusts.
     # The whole script — two upstream builds, both reference exchanges and
     # every Run below them — takes a few minutes on this runner; this is the
@@ -44,7 +51,7 @@ jobs:
     # `--participant-timeout-ms`.
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The decoder the reference exchange reads payloads with, tested against
       # byte strings written from the standard's headers rather than from a
@@ -63,7 +70,7 @@ jobs:
 
       - name: Keep the evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fmi-ls-bus-fixture-evidence
           path: ${{ runner.temp }}/evidence
@@ -72,7 +79,7 @@ jobs:
       # than only their diagnostics believed.
       - name: Keep the Manifests
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fmi-ls-bus-fixture-manifests
           path: ${{ runner.temp }}/workspace/*.json
@@ -82,7 +89,7 @@ jobs:
       # rebuild of them.
       - name: Keep the Recordings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fmi-ls-bus-fixture-recordings
           path: ${{ runner.temp }}/workspace/*.mcap

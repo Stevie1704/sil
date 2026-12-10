@@ -19,16 +19,23 @@ on:
       - '.github/workflows/proof-adas-equivalence.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-adas-equivalence-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   proof:
     # Native linux/amd64: the platform the archive is built for and pinned on.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Run native and FMU forms, compare, run controls and failures
         run: proofs/adas-equivalence/run-proof.sh "$PWD/build/adas-equivalence-evidence"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: adas-equivalence-evidence
