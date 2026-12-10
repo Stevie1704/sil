@@ -627,3 +627,23 @@ class TestInlineBase64:
             report["message"]
         )
         assert "during Step 0 at virtual time 0 ns" in report["message"]
+
+    def test_malformed_base64_over_the_inline_budget_is_a_protocol_failure(
+        self, sil_run, tmp_path
+    ):
+        # The length and the end are valid, and the decoded size is above the
+        # budget, but a '=' is inside the data. Malformed base64 is a
+        # protocol failure, whatever its size.
+        out = tmp_path / "out.mcap"
+        proc = subprocess.run(
+            [str(sil_run), str(self.manifest(tmp_path, "QQ=QQUFBQUFBQUFB", 1)),
+             "--max-step-inline-payload-bytes", "8", "-o", str(out)],
+            capture_output=True, text=True, cwd=tmp_path,
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        report = json.loads(Path(f"{out}.failure.json").read_text())
+        assert report["category"] == "protocol"
+        assert "participant 'encoder' channel 'bytes': invalid base64" in (
+            report["message"]
+        )

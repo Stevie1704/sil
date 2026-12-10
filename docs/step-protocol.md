@@ -224,6 +224,11 @@ participant, the Channel and the Step:
 `QUFB`, `QUE=`, `QUE`, `QQ==` and `QQ` are valid. `QUFB=junk`, `QQ=Q`, `Q===`
 and `QUFBQ` are not.
 
+The kernel checks this form before it applies the inline byte budget
+(`--max-step-inline-payload-bytes`). Thus malformed base64 is a `protocol`
+failure that names the Channel, also when its decoded size is above the
+budget.
+
 Compatibility: these two rules (framing and base64) apply from the release
 after v0.4.0 on. Earlier kernels read a second line as the answer to the next
 request, and stopped base64 decoding at the first `=`. A conforming participant
@@ -233,7 +238,9 @@ does not change.
 
 Compatibility (PR #455 review): extra data after a response line in the same
 read that was longer than the line limit was a `guard` failure. Now it is a
-`protocol` failure that names the Step.
+`protocol` failure that names the Step. Base64 data with a `=` inside it and
+a decoded size above the inline byte budget was a `guard` failure. Now it is
+a `protocol` failure that names the Channel.
 
 The same `--participant-timeout-ms N` deadline starts anew before the kernel
 writes every `step` request. It covers the write of the request and the

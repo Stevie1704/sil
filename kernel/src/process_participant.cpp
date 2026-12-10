@@ -94,8 +94,8 @@ struct InvalidBase64 : std::runtime_error {
 };
 
 // The characters before the padding. This checks the length and the padding
-// only: a character outside the alphabet, including a '=' before the end,
-// is rejected by b64_decode.
+// only: b64_decoded_size and b64_decode reject a character outside the
+// alphabet, including a '=' before the end.
 size_t b64_data_chars(const std::string &in) {
   size_t padding = 0;
   while (padding < 3 && padding < in.size() &&
@@ -110,14 +110,23 @@ size_t b64_data_chars(const std::string &in) {
   return chars;
 }
 
+std::string non_alphabet_character(size_t index) {
+  return "character " + std::to_string(index) +
+         " is not in the base64 alphabet";
+}
+
 // What b64_decode would produce, without decoding and without allocating.
-// The budget check runs before the payloads exist, so walking every character
-// a second time would put the whole inline decode cost on the line twice; the
-// count is arithmetic instead. Every 4 data characters yield 3 bytes, and a
-// last group of 2 or 3 characters yields 1 or 2. Splitting the count into
-// quotient and remainder keeps the product inside size_t.
+// The budget check runs before the payloads exist. It checks the complete
+// form first, so that malformed base64 of any size is a protocol failure and
+// not a budget failure. The count is arithmetic: every 4 data characters
+// yield 3 bytes, and a last group of 2 or 3 characters yields 1 or 2.
+// Splitting the count into quotient and remainder keeps the product inside
+// size_t.
 size_t b64_decoded_size(const std::string &in) {
   const size_t chars = b64_data_chars(in);
+  for (size_t i = 0; i < chars; ++i)
+    if (b64_value(uint8_t(in[i])) < 0)
+      throw InvalidBase64(non_alphabet_character(i));
   return chars / 4 * 3 + chars % 4 * 3 / 4;
 }
 
@@ -128,9 +137,7 @@ std::vector<uint8_t> b64_decode(const std::string &in) {
   int bits = 0;
   for (size_t i = 0; i < chars; ++i) {
     int8_t v = b64_value(uint8_t(in[i]));
-    if (v < 0)
-      throw InvalidBase64("character " + std::to_string(i) +
-                          " is not in the base64 alphabet");
+    if (v < 0) throw InvalidBase64(non_alphabet_character(i));
     acc = acc << 6 | uint32_t(v);
     bits += 6;
     if (bits >= 8) {
