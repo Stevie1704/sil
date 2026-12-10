@@ -202,6 +202,20 @@ static int find_build_id(struct dl_phdr_info *info, size_t size, void *data) {
   return 1;
 }
 
+/* Write all `size` bytes at `offset`: continue after a short write, retry
+ * on EINTR and stop on any other error. */
+static void pwrite_all(int fd, const void *data, size_t size, off_t offset) {
+  const uint8_t *at = data;
+  while (size > 0) {
+    const ssize_t written = pwrite(fd, at, size, offset);
+    if (written < 0 && errno == EINTR) continue;
+    if (written <= 0) return;
+    at += written;
+    size -= (size_t)written;
+    offset += written;
+  }
+}
+
 /* A failed activation check: store the header state `unavailable` when
  * the observer can (through the mapping `h` or, without one, the
  * descriptor) and stay dormant for the life of the process. */
@@ -210,9 +224,7 @@ static void refuse_activation(struct header *h, size_t size) {
     const uint16_t state = kUnavailable;
     /* Best effort: with no mapping there is no counter for a failed store,
      * and the observer stays dormant either way. */
-    const ssize_t stored = pwrite(session.fd, &state, sizeof state,
-                                  offsetof(struct header, state));
-    (void)stored;
+    pwrite_all(session.fd, &state, sizeof state, offsetof(struct header, state));
   } else {
     __atomic_store_n(&h->state, (uint16_t)kUnavailable, __ATOMIC_RELEASE);
     munmap(h, size);
