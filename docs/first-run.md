@@ -40,6 +40,11 @@ the two kinds.
    ([Validate a Manifest](running.md#validate-a-manifest)).
 4. `sil check` runs the Manifest two times and compares the Recordings
    ([Run contract](running.md#run-contract)).
+5. Seal the Manifest and its inputs in a regression bundle
+   ([Prepare](regression-bundles.md#prepare)). Then run the sealed bundle
+   in CI with the pinned runtime image ([Regression bundles in CI](ci.md)).
+   This step has no command below, because the preparation script is
+   specific to your inputs.
 
 <!-- first-run:native -->
 ```sh
@@ -69,6 +74,11 @@ behavior.
 3. `sil manifest validate` checks the Manifest
    ([Validate a Manifest](running.md#validate-a-manifest)).
 4. `sil check` runs the Manifest two times and compares the Recordings.
+5. Seal the Manifest and its inputs in a regression bundle
+   ([Prepare](regression-bundles.md#prepare)). Then run the sealed bundle
+   in CI with the pinned runtime image ([Regression bundles in CI](ci.md)).
+   This step has no command below, because the preparation script is
+   specific to your inputs.
 
 <!-- first-run:process -->
 ```sh
@@ -107,6 +117,11 @@ recorded acceleration into it. With your own FMU, skip the `cc` and
    `authoring.json`
    ([Replay recorded input into one FMU](recorded-input.md#replay-recorded-input-into-one-fmu)).
 5. `sil manifest validate` and `sil check` validate and check the Manifest.
+6. Seal the Manifest and its inputs in a regression bundle
+   ([Prepare](regression-bundles.md#prepare)). Then run the sealed bundle
+   in CI with the pinned runtime image ([Regression bundles in CI](ci.md)).
+   This step has no command below, because the preparation script is
+   specific to your inputs.
 
 <!-- first-run:fmu -->
 ```sh
@@ -122,11 +137,3 @@ sil check fmu-replay.json
 
 Then edit `authoring.json` for the variables of your FMU. To couple
 several FMUs, read [Coupling and substituting FMUs](fmu-coupling.md).
-
-## Seal a bundle and run it in CI
-
-A passing `sil check` shows that one Manifest is deterministic. To keep it
-as a regression case, seal the Manifest and its inputs in a bundle
-([Regression bundles](regression-bundles.md#prepare)). Then run the sealed
-bundles in CI with the pinned runtime image
-([Regression bundles in CI](ci.md)).
