@@ -7,6 +7,10 @@ name: proof-libsafety
 # and the acceptance run with no network on native Linux x86-64.
 
 on:
+  # Weekly, so a moved or changed external input shows before an
+  # unrelated pull request fails on it. One day, one hour per proof.
+  schedule:
+    - cron: '17 3 * * 6'
   pull_request:
     paths:
       - 'proofs/libsafety/**'

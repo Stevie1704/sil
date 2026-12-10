@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from release import main  # noqa: E402
+from release import PACKAGED_DOCS, main  # noqa: E402
 
 INDEX = "sha256:" + "1" * 64
 AMD64 = "sha256:" + "a" * 64
@@ -277,3 +277,53 @@ def test_release_note_links_support_at_its_tag(tmp_path: Path):
     assert "](../" not in text
     assert ("https://github.com/Stevie1704/sil/blob/v1.2.3/SUPPORT.md"
             "#across-machine-classes") in text
+
+
+def release_trigger_paths() -> list[str]:
+    """The `paths:` filter of the release workflow's pull_request trigger."""
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    trigger = text.split("\n  pull_request:\n", 1)[1].split("\n  push:\n", 1)[0]
+    return re.findall(r"^      - '([^']+)'$", trigger, flags=re.MULTILINE)
+
+
+def test_a_pull_request_runs_the_release_builds_only_when_it_changes_their_inputs():
+    paths = release_trigger_paths()
+    # The Docker build stage copies these; the wheel packages the user docs.
+    for source in ("Dockerfile", ".dockerignore", "CMakeLists.txt", "cmake/**",
+                   "kernel/**", "shim/**", "source_scope/**", "include/**",
+                   "python/**", "container/**", "examples/**",
+                   "tests/CMakeLists.txt", "LICENSE", "NOTICE",
+                   "THIRD-PARTY-NOTICES.md", "tools/release*.py",
+                   "tools/install.sh", "tools/sil-skill.md",
+                   "docs/releases/**", ".github/workflows/release.yml"):
+        assert source in paths
+    for source, _ in PACKAGED_DOCS.values():
+        assert source in paths
+    # Contributor docs are not release inputs.
+    assert not [path for path in paths if path.startswith("docs/") and "*" in path
+                and path != "docs/releases/**"]
+    assert "docs/releasing.md" not in paths
+
+
+def test_a_new_push_to_a_pull_request_cancels_its_release_run_but_never_a_tag_run():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    header = text.split("\njobs:\n", 1)[0]
+    assert ("concurrency:\n"
+            "  group: release-${{ github.ref }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n") in header
+
+
+def test_a_tag_publishes_only_a_commit_on_main_with_green_ci():
+    verify = release_jobs()["verify"]
+    steps = verify.split("\n      - ")
+    gate = next(step for step in steps if "merge-base --is-ancestor" in step)
+    # It runs on a tag push, before any build and so before the approval.
+    assert "if: github.event_name == 'push'" in gate
+    assert steps.index(gate) < next(
+        index for index, step in enumerate(steps) if "docker build" in step)
+    assert 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main' in gate
+    assert "commits/$GITHUB_SHA/check-runs" in gate
+    assert "for job in test test-arm64" in gate
+    # A merge commit starts ci and the tag run together: wait, but bounded.
+    assert "deadline=$((SECONDS + 30 * 60))" in gate
+    assert "checks: read" in verify
