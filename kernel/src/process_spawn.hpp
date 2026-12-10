@@ -31,19 +31,20 @@ struct SpawnedChild {
   int stdin_fd = -1;
   int stdout_fd = -1;
   int stderr_fd = -1;
-  // On failure: the system call that failed ("pipe" or "fork") and its errno.
-  // Every descriptor that the spawn opened is closed again.
+  // On failure: the system call that failed and its errno. The parent's
+  // calls are "pipe" and "fork"; the child's are "setpgid", "fcntl", "dup2",
+  // "chdir", "sigaction" and "exec". Every descriptor that the spawn opened is
+  // closed again, and a child that started is reaped.
   const char *failed_call = nullptr;
   int error = 0;
 };
 
 // Starts `launch` in its own process group, whose ID is the child's PID.
-// Returns after the child has set its group (#289), so the parent can signal
-// the group at once. The child gets the three pipes as stdin, stdout and
-// stderr and no other descriptor, and starts with the default SIGPIPE
-// disposition. A child that cannot set its group, its descriptors or its
-// directory, or cannot exec, writes the failing call and its errno to its
-// stderr and exits 127.
+// Returns after the child has called exec, so the group exists (#289) and the
+// parent can signal it at once. The child gets the three pipes as stdin,
+// stdout and stderr and no other descriptor, and starts with the default
+// SIGPIPE disposition. When the child cannot set its group, its descriptors
+// or its directory, or cannot exec, the spawn fails with that call.
 SpawnedChild spawn_child(const ChildLaunch &launch);
 
 }  // namespace sil

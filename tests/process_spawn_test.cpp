@@ -134,15 +134,31 @@ void test_the_child_gets_the_prepared_environment() {
   check(contains(env.out, "PATH="), "the inherited PATH is missing");
 }
 
-void test_a_command_that_cannot_be_executed_exits_127() {
+void check_child_failure(const SpawnedChild &child, const char *call,
+                         int error) {
+  check(child.pid == -1, std::string("spawn succeeded, expected a ") + call +
+                             " failure");
+  check(child.failed_call && std::string(child.failed_call) == call,
+        std::string("the failure does not name ") + call + ": " +
+            (child.failed_call ? child.failed_call : "nothing"));
+  check(child.error == error, "the failure has errno " +
+                                  std::to_string(child.error) + ", not " +
+                                  std::to_string(error));
+  // The spawn reaped the failed child.
+  check(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD,
+        "a failed child is not reaped");
+}
+
+void test_a_command_that_cannot_be_executed_reports_exec_and_errno() {
   ChildLaunch launch{{"/nonexistent/sil-spawn-test"},
                      sil::environment_with({}), "/"};
-  const Finished failed = finish(sil::spawn_child(launch), "");
-  check(WIFEXITED(failed.status) && WEXITSTATUS(failed.status) == 127,
-        "a failed exec did not exit 127");
-  check(contains(failed.err, "sil: exec participant: errno " +
-                                 std::to_string(ENOENT)),
-        "a failed exec did not name the call and errno: " + failed.err);
+  check_child_failure(sil::spawn_child(launch), "exec", ENOENT);
+}
+
+void test_a_missing_working_directory_reports_chdir_and_errno() {
+  ChildLaunch launch{{probe_path}, sil::environment_with({}),
+                     "/nonexistent/sil-spawn-test"};
+  check_child_failure(sil::spawn_child(launch), "chdir", ENOENT);
 }
 
 int open_descriptor_count(int below) {
@@ -201,7 +217,8 @@ int main(int argc, char **argv) {
     test_a_child_starts_with_default_sigpipe_and_only_stdio();
     test_a_child_gets_working_stdio_when_the_parent_has_none();
     test_the_child_gets_the_prepared_environment();
-    test_a_command_that_cannot_be_executed_exits_127();
+    test_a_command_that_cannot_be_executed_reports_exec_and_errno();
+    test_a_missing_working_directory_reports_chdir_and_errno();
     test_a_pipe_failure_closes_every_earlier_pipe();
   } catch (const std::exception &e) {
     std::cerr << "FAIL: " << e.what() << "\n";

@@ -3,10 +3,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <string_view>
 
 #if defined(__APPLE__)
@@ -90,6 +92,18 @@ std::string_view variable_name(std::string_view entry) {
   return entry.substr(0, entry.find('='));
 }
 
+// The calls that the child can fail in. The child reports the index and the
+// errno; the parent turns them into the call name and the strerror text.
+enum class ChildCall : int { Setpgid, Fcntl, Dup2, Chdir, Sigaction, Exec };
+
+constexpr const char *kChildCallNames[] = {"setpgid", "fcntl",     "dup2",
+                                           "chdir",   "sigaction", "exec"};
+
+struct ChildFailure {
+  ChildCall call;
+  int error;
+};
+
 // --- child path: from fork to exec ------------------------------------------
 //
 // A Native participant thread can hold a libc lock (malloc, the environment)
@@ -101,7 +115,9 @@ std::string_view variable_name(std::string_view entry) {
 // execvp with a replaced environment does not allocate: glibc (2.24 and
 // later, posix/execvpe.c) and Apple Libc (gen/FreeBSD/exec.c) build the PATH
 // candidate and the ENOEXEC `/bin/sh` argv on the stack, and both read PATH
-// from the environment that the child set.
+// from the environment that the child set. That PATH lookup in execvp is the
+// only getenv after fork: no other call in this section reads the
+// environment.
 
 struct ChildPlan {
   char *const *argv;
@@ -109,48 +125,36 @@ struct ChildPlan {
   char ***environment_slot;
   const char *working_directory;
   int stdio_sources[3];  // the pipe ends for descriptors 0, 1 and 2
-  int group_ready;       // the write end of the #289 handshake
+  int status;            // the write end of the status pipe
 };
 
-// Writes "<prefix><errno>\n" to stderr and exits 127. strerror and perror are
-// not async-signal-safe, so the errno is written as a number.
-template <size_t N>
-[[noreturn]] void exit_child(const char (&prefix)[N]) {
-  unsigned value = unsigned(errno);
-  char text[N + 12];
-  size_t length = N - 1;
-  for (size_t i = 0; i < length; ++i) text[i] = prefix[i];
-  char digits[10];
-  size_t count = 0;
-  do {
-    digits[count++] = char('0' + value % 10);
-    value /= 10;
-  } while (value != 0);
-  while (count > 0) text[length++] = digits[--count];
-  text[length++] = '\n';
-  (void)!write(STDERR_FILENO, text, length);
+// Sends the failing call and its errno to the parent, then exits 127. The
+// child cannot format the errno: strerror is not async-signal-safe.
+[[noreturn]] void exit_child(int status, ChildCall call) {
+  const ChildFailure failure{call, errno};
+  // Smaller than PIPE_BUF, so the parent reads it in one piece.
+  (void)!write(status, &failure, sizeof failure);
   _exit(127);
 }
 
-// Puts the three pipe ends on descriptors 0, 1 and 2. When the runner started
-// with stdio closed, a pipe end can already have one of these numbers.
-void move_stdio(const int (&sources)[3]) {
+// Puts the three pipe ends on descriptors 0, 1 and 2. A pipe end can already
+// have one of these numbers when the parent's own stdio was closed.
+void move_stdio(const int (&sources)[3], int status) {
   int moved[3] = {sources[0], sources[1], sources[2]};
   // A source on another target's number would be overwritten by the dup2 of
   // that target, so lift it above stderr first. The copy closes on exec.
   for (int target = 0; target < 3; ++target) {
     if (moved[target] >= 3 || moved[target] == target) continue;
     moved[target] = fcntl(moved[target], F_DUPFD_CLOEXEC, 3);
-    if (moved[target] < 0) exit_child("sil: stdio participant: errno ");
+    if (moved[target] < 0) exit_child(status, ChildCall::Fcntl);
   }
   for (int target = 0; target < 3; ++target) {
     // dup2 onto the same number does nothing and keeps close-on-exec, so
     // clear the flag instead.
     if (moved[target] == target) {
-      if (fcntl(target, F_SETFD, 0) != 0)
-        exit_child("sil: stdio participant: errno ");
+      if (fcntl(target, F_SETFD, 0) != 0) exit_child(status, ChildCall::Fcntl);
     } else if (dup2(moved[target], target) < 0) {
-      exit_child("sil: stdio participant: errno ");
+      exit_child(status, ChildCall::Dup2);
     }
   }
   // Every source end closes on exec, so the child keeps none of them.
@@ -158,22 +162,21 @@ void move_stdio(const int (&sources)[3]) {
 
 [[noreturn]] void run_child(const ChildPlan &plan) {
   // Keep every descendant in a group owned by this Process participant. Set
-  // the group before all other pre-exec work, then tell the parent (#289).
-  if (setpgid(0, 0) != 0) exit_child("sil: setpgid participant: errno ");
-  (void)!write(plan.group_ready, "", 1);
-  move_stdio(plan.stdio_sources);
+  // the group before all other pre-exec work (#289).
+  if (setpgid(0, 0) != 0) exit_child(plan.status, ChildCall::Setpgid);
+  move_stdio(plan.stdio_sources, plan.status);
   if (chdir(plan.working_directory) != 0)
-    exit_child("sil: chdir participant: errno ");
+    exit_child(plan.status, ChildCall::Chdir);
   // The runner ignores SIGPIPE, and an ignored disposition survives exec.
   // Other dispositions stay as they are: a caught signal resets on exec.
   struct sigaction default_action = {};
   default_action.sa_handler = SIG_DFL;
   sigemptyset(&default_action.sa_mask);
   if (sigaction(SIGPIPE, &default_action, nullptr) != 0)
-    exit_child("sil: sigaction participant: errno ");
+    exit_child(plan.status, ChildCall::Sigaction);
   *plan.environment_slot = plan.envp;
   execvp(plan.argv[0], plan.argv);
-  exit_child("sil: exec participant: errno ");
+  exit_child(plan.status, ChildCall::Exec);
 }
 
 // --- end of the child path ---------------------------------------------------
@@ -185,16 +188,28 @@ SpawnedChild spawn_failure(const char *call, int error) {
   return failed;
 }
 
-// Waits until the child has its group, so nothing can signal the group before
-// it exists. Only the child calls setpgid: if the parent also calls it, the
-// two calls can race on macOS, and both can fail with EPERM (#289). EOF
-// instead of the byte means the child exited first. That needs no action
-// here: the next exchange finds the dead child.
-void wait_for_group(int group_ready) {
+// Reads the status pipe until the child execs or exits; both close the
+// child's end. EOF without a report means that exec started, and the child
+// set its group before that, so the parent can signal the group at once.
+// Only the child calls setpgid: if the parent also calls it, the two calls
+// can race on macOS, and both can fail with EPERM (#289).
+bool read_child_failure(int status, ChildFailure &failure) {
   for (;;) {
-    char byte;
-    if (read(group_ready, &byte, 1) < 0 && errno == EINTR) continue;
-    return;
+    const ssize_t n = read(status, &failure, sizeof failure);
+    if (n < 0 && errno == EINTR) continue;
+    return n == ssize_t(sizeof failure);
+  }
+}
+
+const char *child_call_name(ChildCall call) {
+  const auto index = size_t(call);
+  return index < std::size(kChildCallNames) ? kChildCallNames[index]
+                                            : "child setup";
+}
+
+// Collects a child that exited after its failure report.
+void reap(pid_t pid) {
+  while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
   }
 }
 
@@ -220,8 +235,8 @@ SpawnedChild spawn_child(const ChildLaunch &launch) {
   std::vector<char *> envp = null_terminated(launch.environment);
 
   // A failed pipe or fork returns at once; each Pipe closes its own ends.
-  Pipe to_child, from_child, child_errors, group_ready;
-  for (Pipe *pipe_ends : {&to_child, &from_child, &child_errors, &group_ready})
+  Pipe to_child, from_child, child_errors, status;
+  for (Pipe *pipe_ends : {&to_child, &from_child, &child_errors, &status})
     if (!open_pipe(*pipe_ends)) return spawn_failure("pipe", errno);
 
   const ChildPlan plan{argv.data(),
@@ -230,13 +245,17 @@ SpawnedChild spawn_child(const ChildLaunch &launch) {
                        launch.working_directory.c_str(),
                        {to_child.read.get(), from_child.write.get(),
                         child_errors.write.get()},
-                       group_ready.write.get()};
+                       status.write.get()};
   const pid_t pid = fork();
   if (pid < 0) return spawn_failure("fork", errno);
   if (pid == 0) run_child(plan);
 
-  group_ready.write.reset();
-  wait_for_group(group_ready.read.get());
+  status.write.reset();
+  ChildFailure failure{};
+  if (read_child_failure(status.read.get(), failure)) {
+    reap(pid);
+    return spawn_failure(child_call_name(failure.call), failure.error);
+  }
   SpawnedChild child;
   child.pid = pid;
   child.stdin_fd = to_child.write.release();

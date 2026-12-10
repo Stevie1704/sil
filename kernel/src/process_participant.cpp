@@ -646,8 +646,8 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
     (void)fcntl(child_stderr_, F_SETFL,
                 fcntl(child_stderr_, F_GETFL) | O_NONBLOCK);
     // A started child and all its descendants share this group. A child whose
-    // setpgid failed exited before exec, so no live participant stays in the
-    // runner's group.
+    // setpgid failed made spawn_child fail, so no live participant stays in
+    // the runner's group.
     process_group_id_ = pid_;
     alive_ = true;
     diagnostics::process_spawned(name, pid_, forked);

@@ -398,3 +398,27 @@ def test_stdout_read_failure_names_the_step_and_the_errno_text(
     assert report["step_index"] == 1
     assert report["virtual_time_ns"] == STEP_PERIOD_NS
     assert "exited unexpectedly" not in proc.stderr
+
+
+def test_exec_failure_is_a_spawn_failure_with_the_errno_text(
+    sil_run, tmp_path
+):
+    # The file is executable, so the Manifest accepts it, but exec cannot
+    # find its interpreter. The child reports the errno, and the runner
+    # names it.
+    program = tmp_path / "missing_interpreter"
+    program.write_text("#!/nonexistent/interpreter\n")
+    program.chmod(0o755)
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process("controller", command=[str(program)],
+                         step_period_ns=STEP_PERIOD_NS)
+    proc, report_path = run(
+        sil_run, manifest.write(tmp_path / "m.json").path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "spawn"
+    assert report["participant"] == "controller"
+    assert report["step_index"] is None
+    assert report["message"] == (
+        "participant 'controller': exec failed: No such file or directory")
