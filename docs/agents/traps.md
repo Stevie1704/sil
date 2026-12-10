@@ -67,7 +67,9 @@ the fix. Remove an entry when it is no longer true.
 - **LeakSanitizer reports Participant state.** Symptom: `sil-run` from an
   ASan build exits 1 with a leak allocated in `sil_participant_init`. Cause:
   the Native ABI has no teardown call, so this state lives until exit. Fix:
-  `LSAN_OPTIONS=suppressions=$PWD/tests/lsan_suppressions.txt`. macOS does
+  `LSAN_OPTIONS=suppressions=$PWD/tests/lsan_suppressions.txt:print_suppressions=0`;
+  the summary of used suppressions would change the stderr that tests
+  compare. macOS does
   not detect leaks by default, so it does not show this failure.
 - **`SIL_BUILD_DIR` must be absolute.** Symptom: with a relative value, Runs
   fail with `cannot resolve '<run dir>/build-.../toy_producer.silp'`. Cause:

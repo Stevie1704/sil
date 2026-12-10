@@ -259,7 +259,8 @@ jobs:
   # (#438). It runs in parallel to `test` and does not gate the Docker build.
   # The pytest subset drives sil-run with Native participants, Arenas and the
   # source-scope observer. Excluded: Runs that preload the Clock shim (the
-  # ClockShim test classes, tests/test_clock_shim.py). An ASan shim preloaded
+  # ClockShim test classes, tests/test_clock_shim.py,
+  # tests/test_region_lifetime.py). An ASan shim preloaded
   # into an uninstrumented process such as Python stops at load ("ASan runtime
   # does not come first"), see docs/agents/traps.md. Tests that load fixture
   # libraries into Python through ctypes are not in the subset for the same
@@ -268,7 +269,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt
+      # print_suppressions=0: the suppression summary would change the
+      # stderr that tests compare between runners.
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt:print_suppressions=0
       UBSAN_OPTIONS: print_stacktrace=1
     steps:
       - uses: actions/checkout@v4
@@ -314,7 +317,6 @@ jobs:
             -k "not ClockShim" \
             tests/test_determinism.py \
             tests/test_step_protocol.py \
-            tests/test_region_lifetime.py \
             tests/test_protocol_limits.py \
             tests/test_bounded_routes.py \
             tests/test_replayer.py \

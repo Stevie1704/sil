@@ -59,6 +59,7 @@ def test_sanitizer_job_runs_ctest_and_pytest_on_an_asan_ubsan_build():
     assert "ctest --test-dir build-sanitize" in job
     # Absolute: Manifests name the libraries by this path.
     assert "SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize" in job
-    assert "LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt" in job
+    assert ("LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt"
+            ":print_suppressions=0") in job
     assert "tests/test_determinism.py" in job
     assert "tests/test_source_scope_capture.py" in job
