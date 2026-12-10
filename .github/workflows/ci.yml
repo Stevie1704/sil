@@ -246,12 +246,13 @@ jobs:
       image: ${{ matrix.container }}
       options: --init
     steps:
+      # tools/install.sh downloads with curl (tests/test_install_script.py).
       - name: Install the floor build dependencies
         if: matrix.leg == 'floor'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git \
-            cmake g++ make libssl-dev python3-venv
+          apt-get install -y --no-install-recommends ca-certificates curl \
+            git cmake g++ make libssl-dev python3-venv
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
