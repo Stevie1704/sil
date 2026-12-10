@@ -109,7 +109,7 @@ def run_simulation(manifest: Manifest, *, runner: str | Path,
         # environment problem, as `_exit_status` in matrix.py states.
         raise RunFailure(
             f"cannot start runner {str(runner)!r}: {error.strerror}", 2
-        ) from error
+        ) from None
     if proc.returncode != 0:
         raise RunFailure(proc.stderr.strip(), proc.returncode)
 

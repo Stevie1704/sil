@@ -67,3 +67,6 @@ def test_a_runner_that_cannot_start_is_a_run_failure_with_usage_status(
     assert failure.value.exit_code == 2
     assert "cannot start runner" in str(failure.value)
     assert str(runner) in str(failure.value)
+    # One exception in the pytest report: the OSError is not chained.
+    assert failure.value.__cause__ is None
+    assert failure.value.__suppress_context__
