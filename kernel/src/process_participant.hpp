@@ -20,6 +20,7 @@
 
 namespace sil {
 
+class ChildProcessGroup;
 class OwnedDirectory;
 
 // One Process participant's child: its lifetime, its working directory, its
@@ -53,8 +54,47 @@ class ProcessParticipant {
   using Clock = std::chrono::steady_clock;
 
   // Reaps the child and releases its regions, and answers its wait status.
-  // `shutdown` turns a bad status into a RunError; the destructor cannot.
+  // The child gets a short fixed grace before the group escalation. This is
+  // the cleanup of a failed Run and of the destructor.
   int terminate_child();
+
+  // How the bounded wait of `shutdown` for the direct child ended.
+  // Failed: a system call of the wait failed; the child gets no more time.
+  enum class ExitWait { Exited, TimedOut, Interrupted, Failed };
+  // The system call that ended the wait with ExitWait::Failed, and its errno.
+  struct FailedCall {
+    const char *call = nullptr;
+    int error = 0;
+  };
+  struct ShutdownExit {
+    ExitWait waited;
+    int wait_status;
+    FailedCall failed;
+  };
+  // Sends `shutdown`, waits for the child within the deadline, then reaps
+  // the group and releases the child's resources.
+  ShutdownExit stop_child();
+  // Throws the failure for an interrupted wait, a missed deadline, a non-zero
+  // exit status or a signal. A clean exit returns.
+  void check_shutdown_exit(const ShutdownExit &ended);
+  // Writes the shutdown line, best effort, and closes the child's stdin.
+  ChildProcessGroup send_shutdown();
+  // Waits for the direct child to exit until `deadline`, or without a limit.
+  // Discards the child's stdout and drains its stderr while it waits.
+  ExitWait wait_for_exit(ChildProcessGroup &group,
+                         const std::optional<Clock::time_point> &deadline,
+                         FailedCall &failed);
+  // Reads stdout once and drops the bytes. Closes it at end of file. Returns
+  // the errno of a failed read, or 0.
+  int discard_stdout();
+  // Closes the runner's end of the child's stdout. Call it before the group
+  // is reaped.
+  void close_stdout();
+  // After the group is reaped: drains and closes the child's stderr and
+  // releases the child's regions and working directory.
+  void release_child(ChildProcessGroup &group);
+  // The `--participant-timeout-ms` deadline from now; absent without one.
+  std::optional<Clock::time_point> deadline_from_now() const;
   // `step_time` is absent for the initialization response and otherwise
   // contains the virtual time of the Step request. One deadline covers the
   // write of the request and the read of its response.
@@ -74,6 +114,12 @@ class ProcessParticipant {
                 const std::optional<Clock::time_point> &deadline,
                 std::optional<uint64_t> step_time);
   ParticipantRunError timeout_failure(std::optional<uint64_t> step_time);
+  // Called before each request after the first: stdout data that no request
+  // asked for is a protocol failure of the last response. It does not wait,
+  // so a line that arrives later is still read as the next answer.
+  void reject_unrequested_output();
+  // The protocol failure for data after the last response line.
+  ParticipantRunError extra_response_data();
   // Sends one request and parses its response line. A line that is not JSON
   // is a Step protocol violation.
   nlohmann::json exchange(const std::string &line,
@@ -92,6 +138,10 @@ class ProcessParticipant {
   // Reaps a child that closed its end of the protocol, and describes how it
   // ended. Every "exited unexpectedly" diagnostic is made here.
   ParticipantRunError unexpected_exit();
+  // A failed system call on this Participant's pipes, with its system error.
+  // `call` names the call, for example "poll" or "read stdout". The child may
+  // still run, so this is a Run failure, not an exit.
+  ParticipantRunError system_call_failure(const std::string &call, int error);
   // "Step <i> at virtual time <t> ns" for the last Step sent. Only valid
   // after the first Step.
   std::string last_step() const;
@@ -135,13 +185,15 @@ class ProcessParticipant {
   // the child's own clock reads return stepped virtual time. Left empty for
   // unshimmed participants; the region unlinks its file when released.
   MappedRegion clock_region_;
-  std::string shim_lib_;  // resolved in the parent so the child only setenv()s
+  std::string shim_lib_;
   uint64_t epoch_ns_ = 0;
   SleepPolicy sleep_policy_ = SleepPolicy::Immediate;  // issue #52
   ThreadPolicy thread_policy_ = ThreadPolicy::Allow;   // issue #262
 
   void setup_clock_region();
-  void inject_shim_env() const;  // runs in the forked child before exec
+  // The child's environment entries that name the region and preload the
+  // shim, built in the parent before fork.
+  std::vector<std::string> shim_environment() const;
   void write_clock_region(uint64_t now_ns);
 
   // Channel Arenas (issue #35). Created before fork so the child reaches the

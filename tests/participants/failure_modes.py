@@ -9,6 +9,9 @@ Step modes fail at the first Step at or after <fail_at_ns>:
   wrong_size  publish 5 bytes on <channel>, which takes a 16-byte toy.Counter
   burst       publish two toy.Counter Messages on <channel> in one Step
 
+Shutdown modes answer every Step, then fail at `shutdown`:
+  segv_at_shutdown  kill itself with SIGSEGV
+
 Init modes answer `init` with a malformed `ready` line:
   ready_number  the JSON number 42
   ready_array   an empty JSON array
@@ -71,6 +74,8 @@ def main(mode: str, fail_at_ns: int, channel: str) -> None:
             else:
                 print(json.dumps({"op": "step_done", "out": []}), flush=True)
         elif message["op"] == "shutdown":
+            if mode == "segv_at_shutdown":
+                os.kill(os.getpid(), signal.SIGSEGV)
             return
 
 

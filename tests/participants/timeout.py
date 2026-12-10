@@ -14,11 +14,19 @@ from pathlib import Path
 
 
 _ARENA_HEADER = struct.Struct("<QQ")
+_SHUTDOWN_MODES = {
+    "slow-exit",
+    "chatty-exit",
+    "ignore-shutdown",
+    "chatty-hang",
+    "descendant-shutdown-hang",
+}
 _DESCENDANT_MODES = {
     "descendant-success",
     "descendant-failure",
     "descendant-timeout",
     "descendant-ignore-term",
+    "descendant-shutdown-hang",
 }
 
 
@@ -88,6 +96,26 @@ def _write_arena(arena: mmap.mmap, sequence: int) -> dict:
     return {"ch": "payload", "shm_seq": sequence}
 
 
+def _shut_down(mode: str, observer: str | None) -> None:
+    """Act on the `shutdown` line as `mode` says, then return to exit 0."""
+    if mode == "chatty-hang":
+        # Bytes in the stdout pipe, and stdout stays open: a runner that
+        # reads stdout until it is empty blocks in that read.
+        sys.stdout.write("late output\n")
+        sys.stdout.flush()
+    if observer is not None and mode in _SHUTDOWN_MODES:
+        # Tells a test that the shutdown wait is in progress.
+        Path(f"{observer}.shutdown").write_text("shutdown received\n")
+    if mode == "slow-exit":
+        # Longer than the about 2 s grace that the kernel once had.
+        time.sleep(3)
+    elif mode == "chatty-exit":
+        print(json.dumps({"op": "step_done", "out": []}), flush=True)
+    elif mode in {"ignore-shutdown", "chatty-hang", "descendant-shutdown-hang"}:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        _hang()
+
+
 def _send_partial_step() -> None:
     # Keep producing an unterminated response for long enough that a buggy
     # implementation which resets its deadline after every read can be kept
@@ -139,7 +167,11 @@ def main(mode: str, observer: str | None = None) -> None:
                 elif mode == "descendant-failure":
                     print(json.dumps({"op": "fail", "reason": "fixture failure"}),
                           flush=True)
-                elif mode in {"descendant-success", "descendant-ignore-term"}:
+                elif mode in {
+                    "descendant-success",
+                    "descendant-ignore-term",
+                    "descendant-shutdown-hang",
+                }:
                     sequence += 1
                     print(json.dumps({
                         "op": "step_done",
@@ -147,12 +179,13 @@ def main(mode: str, observer: str | None = None) -> None:
                     }), flush=True)
                 else:
                     if mode == "slow":
-                        time.sleep(0.03)
+                        time.sleep(0.2)
                     if mode == "hold" and message["t"] == 0:
                         # A debugger stop longer than a 1 s deadline.
                         time.sleep(1.5)
                     print(json.dumps({"op": "step_done", "out": []}), flush=True)
             elif message["op"] == "shutdown":
+                _shut_down(mode, observer)
                 return
     finally:
         if arena is not None:

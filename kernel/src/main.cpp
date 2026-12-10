@@ -1,6 +1,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include "engine.hpp"
 #include "exit_codes.hpp"
 #include "failure_report.hpp"
+#include "inherited_descriptors.hpp"
 #include "manifest.hpp"
 #include "owned_directory.hpp"
 #include "provenance.hpp"
@@ -363,8 +365,20 @@ void write_diagnostics(const std::filesystem::path &path,
 #endif
 
 int run(int argc, char **argv) {
+  // Before the runner opens anything, so no file or pipe takes the number of
+  // a closed standard descriptor and gets the runner's output.
+  if (!sil::open_closed_standard_descriptors()) return kExitRunFailure;
   const int report = report_version(argc, argv);
   if (report >= 0) return report;
+
+  // A descriptor that the runner inherits, such as the events.bin of a scopes
+  // capture, must not reach a Process participant (#431).
+  if (!sil::close_inherited_descriptors_on_exec()) {
+    std::cerr << SIL_RUNNER_NAME
+        ": failed to mark inherited descriptors close-on-exec: "
+              << std::strerror(errno) << "\n";
+    return kExitRunFailure;
+  }
 
   // A participant process dying mid-write must surface as a RunError,
   // not kill the kernel via SIGPIPE.

@@ -108,10 +108,13 @@ The observer becomes active only when the environment variable
 inherits the variable but has another PID and stays dormant.
 
 The session names an open descriptor of `scopes/events.bin`. The command
-made and preallocated that file before the Run. At the first enter, the
-active observer checks the file's size and header, sets `FD_CLOEXEC` on
-the descriptor and maps the whole file once, shared and prefaulted
-(`MAP_SHARED | MAP_POPULATE`), then reads the clock bracket. If a check,
+made and preallocated that file before the Run. At start, the runner marks
+each descriptor that it inherits above stderr `FD_CLOEXEC`, and thus this
+one. A Process participant never holds it, also when no scoped library
+activates. At the first enter, the active observer checks the file's size
+and header. It sets `FD_CLOEXEC` on the descriptor again, which is now
+redundant. Then it maps the whole file once, shared and prefaulted
+(`MAP_SHARED | MAP_POPULATE`), and reads the clock bracket. If a check,
 the mapping or a clock read of the bracket fails, it stays dormant and,
 when it can, sets the header state to `unavailable`. Records
 and counters are memory stores into this mapping. The kernel keeps them in

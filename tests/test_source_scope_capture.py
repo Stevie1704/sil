@@ -48,6 +48,8 @@ needs_capture = pytest.mark.skipif(not CAPTURE_HOST,
 SCENARIOS = BUILD_DIR / "scope_scenarios.silp"
 EXCEPTION = BUILD_DIR / "scope_exception.silp"
 SCOPE_PROCESS = ROOT / "tests" / "participants" / "scope_process.py"
+DESCRIPTOR_PROBE = ROOT / "tests" / "participants" / "descriptor_probe.py"
+PROC_FD_PROBE = ROOT / "tests" / "participants" / "proc_fd_probe.py"
 PARTICIPANT = "scoped"
 FINALIZED, ACTIVE, CREATED, UNAVAILABLE = 2, 1, 0, 3
 
@@ -580,6 +582,47 @@ def test_a_process_that_is_not_the_runner_stays_dormant(
                             session_pid="1")
     assert done.returncode == 0, done.stderr
     assert events.read_bytes() == before
+
+
+@needs_capture
+def test_a_process_participant_does_not_hold_the_raw_file(
+        tmp_path, sil_run_diagnostics):
+    """#431: no scoped library loads, so the observer never marks the
+    session descriptor close-on-exec. The runner marks it at start."""
+    report = tmp_path / "descriptors.json"
+    m = toy_manifest(duration_ns=10 * MS)
+    m.add_process("probe", command=[sys.executable, str(DESCRIPTOR_PROBE),
+                                    str(report)],
+                  step_period_ns=MS)
+    manifest = m.write(tmp_path / "probe.json").path
+    events = new_raw_file(tmp_path / "events.bin")
+    done = run_with_session(sil_run_diagnostics, manifest, tmp_path, events)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(report.read_text()) == {}
+
+
+@needs_capture
+def test_a_profiled_run_gives_a_process_participant_no_raw_file(
+        tools, scenarios, tmp_path):
+    """#431, end to end: in a `sil profile --collector scopes` capture, a
+    Process participant beside the scoped one holds no descriptor of
+    scopes/events.bin."""
+    report = tmp_path / "descriptors.json"
+    m = toy_manifest(duration_ns=10 * MS)
+    m.add_channel("ticks", schema="toy.Counter")
+    m.add_native(PARTICIPANT, library=str(SCENARIOS),
+                 config={"scenario": "plain"}, publishes=["ticks"])
+    m.add_process("probe", command=[sys.executable, str(PROC_FD_PROBE),
+                                    str(report)],
+                  step_period_ns=MS)
+    manifest = m.write(tmp_path / "probe.json").path
+    proc = capture(manifest, tools, tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "scopes" / "scopes" / "events.bin").exists()
+    targets = json.loads(report.read_text())
+    # The listing found the descriptors: at least stdin, stdout and stderr.
+    assert len(targets) >= 3, targets
+    assert not [t for t in targets if t.endswith("events.bin")], targets
 
 
 @needs_capture

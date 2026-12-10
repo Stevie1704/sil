@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -131,11 +134,13 @@ def test_timeout_during_step_reports_virtual_time(sil_run, tmp_path):
 
 
 def test_each_step_gets_a_fresh_deadline(sil_run, tmp_path):
+    # Each Step sleeps 200 ms, so three Steps need 600 ms in sum. Each Step
+    # fits its own 500 ms deadline, with margin for a slow CI host.
     proc = _run(
         sil_run,
         timeout_manifest(tmp_path, "slow", duration_ns=3),
         "--participant-timeout-ms",
-        "100",
+        "500",
         "--no-recording",
     )
 
@@ -195,3 +200,140 @@ def test_timeout_leaves_only_a_partial_recording_on_failure(sil_run, tmp_path):
         manifest.read_bytes()
     ).hexdigest()
     assert messages == []
+
+
+# The shutdown wait (issue #428). A Step period of 1 ns and a duration of
+# 10 ns make the last Step index 9, at virtual time 9 ns.
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--participant-timeout-ms", "5000"]]
+)
+def test_slow_exit_after_shutdown_passes(sil_run, tmp_path, arguments):
+    proc = _run(
+        sil_run,
+        timeout_manifest(tmp_path, "slow-exit"),
+        *arguments,
+        "--no-recording",
+    )
+
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_stdout_after_shutdown_is_discarded(sil_run, tmp_path):
+    proc = _run(
+        sil_run, timeout_manifest(tmp_path, "chatty-exit"), "--no-recording"
+    )
+
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_no_exit_after_shutdown_is_a_timeout(sil_run, tmp_path):
+    output = tmp_path / "out.mcap"
+    proc = _run(
+        sil_run,
+        timeout_manifest(tmp_path, "ignore-shutdown"),
+        "--participant-timeout-ms",
+        "500",
+        "-o",
+        str(output),
+    )
+
+    assert proc.returncode == 1
+    report = json.loads(Path(f"{output}.failure.json").read_text())
+    assert report["category"] == "timeout"
+    assert report["participant"] == "hung"
+    assert report["step_index"] == 9
+    assert report["virtual_time_ns"] == 9
+    assert report["signal"] == signal.SIGKILL
+    assert report["message"] == (
+        "participant 'hung' did not exit within 500 ms after shutdown "
+        "after Step 9 at virtual time 9 ns"
+    )
+
+
+def _wait_for_file(path: Path, timeout_s: float = 10) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if path.exists():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"{path} did not appear")
+
+
+def test_output_after_shutdown_does_not_stop_the_deadline(sil_run, tmp_path):
+    # The child writes to stdout after `shutdown`, keeps stdout open and does
+    # not exit. A runner that reads stdout until the pipe is empty blocks in
+    # the next read and never sees the deadline.
+    observer = tmp_path / "observer"
+    output = tmp_path / "out.mcap"
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [
+                str(sil_run),
+                str(timeout_manifest(tmp_path, "chatty-hang", observer)),
+                "--participant-timeout-ms",
+                "300",
+                "-o",
+                str(output),
+            ],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            timeout=20,
+        )
+    finally:
+        _kill_observed(observer)
+    elapsed = time.monotonic() - started
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(Path(f"{output}.failure.json").read_text())
+    assert report["category"] == "timeout"
+    assert report["message"] == (
+        "participant 'hung' did not exit within 300 ms after shutdown "
+        "after Step 9 at virtual time 9 ns"
+    )
+    # Start-up, the Steps and the escalation take less than this.
+    assert elapsed < 10
+
+
+def test_sigterm_during_shutdown_output_is_interrupted(sil_run, tmp_path):
+    observer = tmp_path / "observer"
+    output = tmp_path / "out.mcap"
+    runner = subprocess.Popen(
+        [
+            str(sil_run),
+            str(timeout_manifest(tmp_path, "chatty-hang", observer)),
+            "-o",
+            str(output),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=tmp_path,
+    )
+    try:
+        _wait_for_file(Path(f"{observer}.shutdown"))
+        # Give the runner time to read the late output.
+        time.sleep(0.2)
+        runner.send_signal(signal.SIGTERM)
+        _, stderr = runner.communicate(timeout=10)
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+            runner.wait()
+            _kill_observed(observer)
+
+    assert runner.returncode == 1, stderr
+    report = json.loads(Path(f"{output}.failure.json").read_text())
+    assert report["category"] == "interrupted"
+
+
+def _kill_observed(observer: Path) -> None:
+    """Ends a fixture child that a hung runner left behind."""
+    try:
+        pid = int(observer.read_text().split()[0])
+        os.killpg(pid, signal.SIGKILL)
+    except (FileNotFoundError, ValueError, ProcessLookupError, PermissionError):
+        pass

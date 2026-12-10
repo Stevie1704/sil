@@ -4,6 +4,10 @@ argv[1] is the report path. The report is a JSON object: each open
 descriptor above 2 maps to its kind (fifo, file or other). The participant
 writes it before the participant library opens anything, so each entry came
 from the process that started this one.
+
+The optional argv[2] is a second report path. It gets the kinds of
+descriptors 0, 1 and 2 in the same shape, and the probe writes a line to its
+stderr.
 """
 
 import json
@@ -22,9 +26,9 @@ def kind(mode):
     return "file" if stat.S_ISREG(mode) else "other"
 
 
-def inherited_descriptors():
+def open_descriptors(numbers):
     found = {}
-    for fd in range(3, HIGHEST_PROBED):
+    for fd in numbers:
         try:
             found[fd] = kind(os.fstat(fd).st_mode)
         except OSError:
@@ -32,7 +36,11 @@ def inherited_descriptors():
     return found
 
 
-Path(sys.argv[1]).write_text(json.dumps(inherited_descriptors()))
+Path(sys.argv[1]).write_text(
+    json.dumps(open_descriptors(range(3, HIGHEST_PROBED))))
+if len(sys.argv) > 2:
+    Path(sys.argv[2]).write_text(json.dumps(open_descriptors(range(3))))
+    print("descriptor probe stderr", file=sys.stderr, flush=True)
 
 from sil.participant import StepParticipant, run  # noqa: E402
 

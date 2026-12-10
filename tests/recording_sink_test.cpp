@@ -4,9 +4,11 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -120,6 +122,24 @@ void test_external_mode_reports_the_failure_and_no_digest(const fs::path &dir) {
         "external mode omits the digest");
 }
 
+void test_a_failed_write_names_the_system_error(const fs::path &dir) {
+  const fs::path path = dir / "limited.mcap";
+  std::string message;
+  {
+    FileSizeLimit limit(16);
+    auto recorder = sink(path, sil::ProvenanceMode::Full);
+    try {
+      recorder->close();
+    } catch (const sil::RunError &e) {
+      message = e.what();
+    }
+  }
+  check(message.find(path.string()) != std::string::npos,
+        "the write failure names the Recording");
+  check(message.find(std::strerror(EFBIG)) != std::string::npos,
+        "the write failure names the system error");
+}
+
 void test_the_destructor_reports_no_error(const fs::path &dir) {
   FileSizeLimit limit(16);
   auto recorder = sink(dir / "destroyed.mcap", sil::ProvenanceMode::Full);
@@ -139,6 +159,7 @@ int main() {
   test_a_failed_close_gives_the_digest_of_the_partial_file(dir);
   test_a_failed_close_with_no_file_claims_no_digest(dir);
   test_external_mode_reports_the_failure_and_no_digest(dir);
+  test_a_failed_write_names_the_system_error(dir);
   test_the_destructor_reports_no_error(dir);
 
   fs::remove_all(dir);

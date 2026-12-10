@@ -13,10 +13,12 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -25,6 +27,7 @@
 #include "clock_shim.hpp"
 #include "copy_counters.hpp"
 #include "owned_directory.hpp"
+#include "process_spawn.hpp"
 #include "run_diagnostics.hpp"
 #include "run_signal.hpp"
 
@@ -84,27 +87,57 @@ int8_t b64_value(uint8_t ch) {
   return table[ch];
 }
 
+// Inline payloads are RFC 4648 base64. Padding is optional, but when it is
+// there it completes the last 4-character group. The codec adds the Channel.
+struct InvalidBase64 : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+// The characters before the padding. This checks the length and the padding
+// only: b64_decoded_size and b64_decode reject a character outside the
+// alphabet, including a '=' before the end.
+size_t b64_data_chars(const std::string &in) {
+  size_t padding = 0;
+  while (padding < 3 && padding < in.size() &&
+         in[in.size() - 1 - padding] == '=')
+    ++padding;
+  if (padding > 2) throw InvalidBase64("more than two padding characters");
+  if (padding > 0 && in.size() % 4 != 0)
+    throw InvalidBase64("padding does not end a 4-character group");
+  const size_t chars = in.size() - padding;
+  if (chars % 4 == 1)
+    throw InvalidBase64("length leaves a single character in the last group");
+  return chars;
+}
+
+std::string non_alphabet_character(size_t index) {
+  return "character " + std::to_string(index) +
+         " is not in the base64 alphabet";
+}
+
 // What b64_decode would produce, without decoding and without allocating.
-// The budget check runs before the payloads exist, so walking every character
-// a second time would put the whole inline decode cost on the line twice; the
-// count is arithmetic instead. b64_decode emits one byte per 8 accumulated
-// bits and stops at the first '=', so n source characters yield floor(3n/4).
-// Splitting n into quotient and remainder keeps the product inside size_t.
-// Characters outside the alphabet are not rejected here: b64_decode raises
-// that, and a Step that trips this budget fails the Run either way.
+// The budget check runs before the payloads exist. It checks the complete
+// form first, so that malformed base64 of any size is a protocol failure and
+// not a budget failure. The count is arithmetic: every 4 data characters
+// yield 3 bytes, and a last group of 2 or 3 characters yields 1 or 2.
+// Splitting the count into quotient and remainder keeps the product inside
+// size_t.
 size_t b64_decoded_size(const std::string &in) {
-  const size_t chars = std::min(in.find('='), in.size());
+  const size_t chars = b64_data_chars(in);
+  for (size_t i = 0; i < chars; ++i)
+    if (b64_value(uint8_t(in[i])) < 0)
+      throw InvalidBase64(non_alphabet_character(i));
   return chars / 4 * 3 + chars % 4 * 3 / 4;
 }
 
 std::vector<uint8_t> b64_decode(const std::string &in) {
+  const size_t chars = b64_data_chars(in);
   std::vector<uint8_t> out;
   uint32_t acc = 0;
   int bits = 0;
-  for (char ch : in) {
-    if (ch == '=') break;
-    int8_t v = b64_value(uint8_t(ch));
-    if (v < 0) throw RunError("invalid base64 in participant message");
+  for (size_t i = 0; i < chars; ++i) {
+    int8_t v = b64_value(uint8_t(in[i]));
+    if (v < 0) throw InvalidBase64(non_alphabet_character(i));
     acc = acc << 6 | uint32_t(v);
     bits += 6;
     if (bits >= 8) {
@@ -124,25 +157,6 @@ std::string participant_directory_name(const std::string &name) {
     encoded.push_back(hex[ch & 0x0f]);
   }
   return encoded;
-}
-
-// A pipe whose two ends close on exec. A child keeps only the ends that it
-// moves onto stdin, stdout and stderr with dup2. No later sibling gets them.
-bool close_on_exec_pipe(int fds[2]) {
-#ifdef __linux__
-  return pipe2(fds, O_CLOEXEC) == 0;
-#else
-  // macOS has no pipe2. Kernel code forks only from this thread, so a fork
-  // between pipe and fcntl can come only from a thread of a Native
-  // participant.
-  if (pipe(fds) != 0) return false;
-  if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 &&
-      fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0)
-    return true;
-  close(fds[0]);
-  close(fds[1]);
-  return false;
-#endif
 }
 
 // The failure report keeps the last lines of a child's stderr. The byte
@@ -178,6 +192,8 @@ void forward_to_stderr(const char *data, size_t length) noexcept {
   }
 }
 
+}  // namespace
+
 // Owns the direct child's wait status and the process-group escalation policy.
 // Descendants cannot be waitpid()'d by the runner, so group existence is the
 // observation that keeps their bounded TERM/KILL grace period meaningful.
@@ -191,9 +207,14 @@ class ChildProcessGroup {
       : pid_(pid), process_group_id_(process_group_id),
         wait_(std::move(wait)) {}
 
+  // Gives the child a fixed grace of about 2 s, then escalates.
   int terminate() noexcept {
     (void)reap_within(200);
+    return escalate();
+  }
 
+  // Ends the group at once with TERM, then KILL. Answers the child's status.
+  int escalate() noexcept {
     // Do not signal a group after a clean direct-child reap has already shown
     // it empty: the child PID may be reused after that point. If the group is
     // still present, the child or one of its descendants still owns the ID.
@@ -208,6 +229,9 @@ class ChildProcessGroup {
     }
     return wait_status_;
   }
+
+  // True once the direct child has exited and is reaped. Never blocks.
+  bool exited() noexcept { return reap_once(); }
 
   // What wait4 reported for the reaped child and its waited descendants;
   // null when the child was not reaped or the build does not collect it.
@@ -290,8 +314,6 @@ class ChildProcessGroup {
 #endif
 };
 
-}  // namespace
-
 // --- step codec (issue #41) -------------------------------------------------
 //
 // The seam is private to this implementation and scoped to a whole Step, so no
@@ -356,6 +378,10 @@ class ProcessParticipant::StepCodec {
       item["shm_seq"] = arenas_.write(channel, slot, bytes);
     }
 
+    std::string describe(const std::string &channel) const {
+      return arenas_.describe(channel);
+    }
+
     std::vector<uint8_t> decode(const json &item, const std::string &channel) {
       const size_t slot = item.value("shm_slot", size_t{0});
       const size_t available = available_slots(channel);
@@ -404,7 +430,12 @@ class ProcessParticipant::StepCodec {
     size_t total = 0;
     for (const json &item : outputs) {
       if (!is_inline(item)) continue;
-      const size_t bytes = InlineAdapter::decoded_size(item);
+      size_t bytes;
+      try {
+        bytes = InlineAdapter::decoded_size(item);
+      } catch (const InvalidBase64 &e) {
+        throw invalid_base64(item, e);
+      }
       if (bytes > std::numeric_limits<size_t>::max() - total)
         throw RunError("inline payload byte count overflows size_t");
       total += bytes;
@@ -419,15 +450,24 @@ class ProcessParticipant::StepCodec {
       output.channel = item.at("ch").get<std::string>();
       // A Channel can legally carry inline fallbacks once its Arena slots
       // are full, so the Transport is read per Message, never per Channel.
-      output.bytes = is_inline(item)
-                         ? InlineAdapter::decode(item)
-                         : arena_.decode(item, output.channel);
+      try {
+        output.bytes = is_inline(item)
+                           ? InlineAdapter::decode(item)
+                           : arena_.decode(item, output.channel);
+      } catch (const InvalidBase64 &e) {
+        throw invalid_base64(item, e);
+      }
       outputs.push_back(std::move(output));
     }
     return outputs;
   }
 
  private:
+  RunError invalid_base64(const json &item, const InvalidBase64 &e) const {
+    return RunError(arena_.describe(item.at("ch").get<std::string>()) +
+                    ": invalid base64 data: " + e.what());
+  }
+
   ArenaAdapter arena_;
 };
 
@@ -476,23 +516,19 @@ void ProcessParticipant::setup_clock_region() {
                              : SIL_SLEEP_IMMEDIATE;
   region->thread_policy = shim_thread_policy(thread_policy_);
 
-  // Resolve the shim library path here, in the parent: inject_shim_env runs
-  // between fork and exec, where allocation and filesystem canonicalization are
-  // not async-signal-safe, so nothing heavier than setenv may happen there.
   shim_lib_ = clock_shim_library_path().string();
 }
 
-void ProcessParticipant::inject_shim_env() const {
-  // Runs in the forked child before exec. Both strings are already built in the
-  // parent (setup_clock_region), so this only calls setenv — names the region
-  // file and preloads the shim so the child's own POSIX clock reads are
-  // interposed. LD_PRELOAD (Linux) / DYLD_INSERT_LIBRARIES (macOS): the same
-  // split the shim's unit tests use.
-  setenv(SIL_CLOCK_REGION_ENV, clock_region_.path().c_str(), 1);
+std::vector<std::string> ProcessParticipant::shim_environment() const {
+  // Names the region file and preloads the shim, so the child's own POSIX
+  // clock reads are interposed. Each replaces an inherited value, as setenv
+  // did. LD_PRELOAD (Linux) / DYLD_INSERT_LIBRARIES (macOS): the same split
+  // the shim's unit tests use.
+  return {std::string(SIL_CLOCK_REGION_ENV) + "=" + clock_region_.path(),
 #if defined(__APPLE__)
-  setenv("DYLD_INSERT_LIBRARIES", shim_lib_.c_str(), 1);
+          "DYLD_INSERT_LIBRARIES=" + shim_lib_};
 #else
-  setenv("LD_PRELOAD", shim_lib_.c_str(), 1);
+          "LD_PRELOAD=" + shim_lib_};
 #endif
 }
 
@@ -585,83 +621,53 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
     if (arenas_.max_slots() > 1) protocol_ = kIndexedSlotsProtocol;
     const int offered_protocol = protocol_;
 
-    int to_child[2], from_child[2], child_errors[2], group_ready[2];
-    if (!close_on_exec_pipe(to_child) || !close_on_exec_pipe(from_child) ||
-        !close_on_exec_pipe(child_errors) || !close_on_exec_pipe(group_ready))
-      throw failure(FailureCategory::Spawn,
-                    "participant '" + name + "': pipe failed");
+    // Everything the child reads between fork and exec is built here, in
+    // the parent (#430).
+    std::vector<std::string> argv;
+    // A profiler's launch adapter (sil-run-diagnostics only; null in
+    // sil-run). It execs the command, so the PID stays this child's.
+    if (const std::string *wrapper = diagnostics::launch_wrapper(name))
+      argv.push_back(*wrapper);
+    argv.insert(argv.end(), command.begin(), command.end());
+    const ChildLaunch launch{
+        std::move(argv),
+        environment_with(shimmed ? shim_environment()
+                                 : std::vector<std::string>{}),
+        working_directory_->path().string()};
 
+    // A child that stops before exec must not hold the runner past a
+    // termination signal or past the initialization bound.
+    const std::optional<Clock::time_point> exec_deadline = deadline_from_now();
+    bool interrupted = false;
+    const auto stop_waiting = [&] {
+      interrupted = run_interrupted();
+      return interrupted || (exec_deadline && Clock::now() >= *exec_deadline);
+    };
     const diagnostics::SpawnTime forked;
-    pid_ = fork();
-    if (pid_ < 0)
+    const SpawnedChild child = spawn_child(launch, stop_waiting);
+    if (child.stopped && interrupted) throw RunError(run_interrupt_message());
+    if (child.stopped)
+      throw failure(FailureCategory::Timeout,
+                    "participant '" + name +
+                        "': timeout waiting for exec during initialization");
+    if (child.pid < 0)
       throw failure(FailureCategory::Spawn,
-                    "participant '" + name + "': fork failed");
-    if (pid_ == 0) {
-      // Keep every descendant in a group owned by this Process participant.
-      // Set the group before all other pre-exec work, then tell the parent.
-      // A failure uses the same child-start failure path as chdir/exec below.
-      close(group_ready[0]);
-      if (setpgid(0, 0) != 0) {
-        perror("sil: setpgid participant");
-        _exit(127);
-      }
-      (void)!write(group_ready[1], "", 1);
-      close(group_ready[1]);
-      dup2(to_child[0], STDIN_FILENO);
-      dup2(from_child[1], STDOUT_FILENO);
-      dup2(child_errors[1], STDERR_FILENO);
-      close(to_child[0]);
-      close(to_child[1]);
-      close(from_child[0]);
-      close(from_child[1]);
-      close(child_errors[0]);
-      close(child_errors[1]);
-      if (chdir(working_directory_->path().c_str()) != 0) {
-        perror("sil: chdir participant");
-        _exit(127);
-      }
-      if (shimmed) inject_shim_env();
-      std::vector<char *> argv;
-      // A profiler's launch adapter (sil-run-diagnostics only; null in
-      // sil-run). It execs the command, so the PID stays this child's.
-      if (const std::string *wrapper = diagnostics::launch_wrapper(name))
-        argv.push_back(const_cast<char *>(wrapper->c_str()));
-      for (const std::string &arg : command)
-        argv.push_back(const_cast<char *>(arg.c_str()));
-      argv.push_back(nullptr);
-      execvp(argv[0], argv.data());
-      perror("sil: exec participant");
-      _exit(127);
-    }
-    // Wait until the child has its group, so nothing can signal the group
-    // before it exists. Only the child calls setpgid. If the parent also calls
-    // it, the two calls can race on macOS, and both can fail with EPERM
-    // (issue #289). EOF instead of the byte means the child exited first.
-    // That needs no action here: the next exchange finds the dead child.
-    close(group_ready[1]);
-    for (;;) {
-      char group_ready_byte;
-      if (read(group_ready[0], &group_ready_byte, 1) < 0 && errno == EINTR)
-        continue;
-      break;
-    }
-    close(group_ready[0]);
-    close(to_child[0]);
-    close(from_child[1]);
-    close(child_errors[1]);
-    child_stdin_ = to_child[1];
+                    "participant '" + name + "': " + child.failed_call +
+                        " failed: " + std::strerror(child.error));
+    pid_ = child.pid;
+    child_stdin_ = child.stdin_fd;
     // Non-blocking, so a child that stops reading cannot hold the runner in
     // a write: the write waits in the same poll loop as the read.
     (void)fcntl(child_stdin_, F_SETFL,
                 fcntl(child_stdin_, F_GETFL) | O_NONBLOCK);
-    child_stdout_ = from_child[0];
+    child_stdout_ = child.stdout_fd;
     // Non-blocking, so draining it never waits for a child that is quiet.
-    child_stderr_ = child_errors[0];
+    child_stderr_ = child.stderr_fd;
     (void)fcntl(child_stderr_, F_SETFL,
                 fcntl(child_stderr_, F_GETFL) | O_NONBLOCK);
     // A started child and all its descendants share this group. A child whose
-    // setpgid failed exited before exec, so no live participant stays in the
-    // runner's group.
+    // setpgid failed made spawn_child fail, so no live participant stays in
+    // the runner's group.
     process_group_id_ = pid_;
     alive_ = true;
     diagnostics::process_spawned(name, pid_, forked);
@@ -754,6 +760,7 @@ ProcessParticipant::~ProcessParticipant() {
 }
 
 void ProcessParticipant::step(uint64_t now_ns) {
+  reject_unrequested_output();
   // Merge visible inputs across channels in global publish order.
   std::vector<StepInput> messages;
   for (;;) {
@@ -851,8 +858,9 @@ ProcessParticipant::decode_step_done(const json &done, uint64_t now_ns) {
   } catch (const ParticipantRunError &) {
     throw;
   } catch (const RunError &e) {
-    // Stale Arena sequences and capacity violations come from the codec.
-    throw failure(FailureCategory::Protocol, e.what());
+    // Invalid base64, stale Arena sequences and capacity violations come
+    // from the codec, which knows the Channel but not the Step.
+    throw failure(FailureCategory::Protocol, e.what() + step_context());
   } catch (const json::exception &e) {
     throw failure(FailureCategory::Protocol,
                   "participant '" + name_ + "': malformed step_done" +
@@ -883,24 +891,52 @@ void ProcessParticipant::send_line(
 std::string ProcessParticipant::request_response(
     const std::string &line, std::optional<uint64_t> step_time) {
   // The deadline starts before the write, so it covers the complete exchange.
-  std::optional<Clock::time_point> deadline;
-  if (participant_timeout_) {
-    const Clock::time_point start = Clock::now();
-    const auto max_timeout = std::chrono::duration_cast<
-        std::chrono::milliseconds>(Clock::time_point::max() - start);
-    if (*participant_timeout_ >= max_timeout) {
-      // A milliseconds duration can outlive the clock's nanosecond time_point
-      // range. Treat that valid CLI value as an effectively unbounded deadline
-      // rather than allowing the time_point addition to overflow.
-      deadline = Clock::time_point::max();
-    } else {
-      deadline = start +
-                 std::chrono::duration_cast<Clock::duration>(
-                     *participant_timeout_);
-    }
-  }
+  const std::optional<Clock::time_point> deadline = deadline_from_now();
   send_line(line, deadline, step_time);
   return read_line(deadline, step_time);
+}
+
+void ProcessParticipant::reject_unrequested_output() {
+  pollfd descriptor{child_stdout_, POLLIN, 0};
+  int ready;
+  do ready = poll(&descriptor, 1, 0);
+  while (ready < 0 && errno == EINTR);
+  if (ready < 0) throw system_call_failure("poll", errno);
+  // End of file sets only POLLHUP on Linux; the next request finds that exit.
+  if (ready == 0 || (descriptor.revents & POLLIN) == 0) return;
+  char byte;
+  ssize_t n;
+  do n = read(child_stdout_, &byte, 1);
+  while (n < 0 && errno == EINTR);
+  // A failed read is left to the read of the next response, which names the
+  // Step that it waits for.
+  if (n > 0) throw extra_response_data();
+}
+
+ParticipantRunError ProcessParticipant::extra_response_data() {
+  if (steps_sent_ == 0)
+    return failure(FailureCategory::Protocol,
+                   "participant '" + name_ +
+                       "': extra data after the ready response during "
+                       "initialization");
+  return failure(FailureCategory::Protocol,
+                 "participant '" + name_ +
+                     "': extra data after the step_done response of " +
+                     last_step());
+}
+
+std::optional<ProcessParticipant::Clock::time_point>
+ProcessParticipant::deadline_from_now() const {
+  if (!participant_timeout_) return std::nullopt;
+  const Clock::time_point start = Clock::now();
+  const auto max_timeout = std::chrono::duration_cast<
+      std::chrono::milliseconds>(Clock::time_point::max() - start);
+  // A milliseconds duration can outlive the clock's nanosecond time_point
+  // range. Treat that valid CLI value as an effectively unbounded deadline
+  // rather than allowing the time_point addition to overflow.
+  if (*participant_timeout_ >= max_timeout) return Clock::time_point::max();
+  return start +
+         std::chrono::duration_cast<Clock::duration>(*participant_timeout_);
 }
 
 json ProcessParticipant::exchange(const std::string &line,
@@ -944,29 +980,18 @@ std::string ProcessParticipant::read_line(
   // 4 KiB, but a participant cannot make the persistent response buffer grow
   // beyond the configured line limit while it withholds the newline.
   const auto append_checked = [&](const char *data, size_t length) {
-    size_t chunk_start = 0;
-    bool first_line = true;
-    for (;;) {
-      const size_t newline =
-          std::string_view(data + chunk_start, length - chunk_start)
-              .find('\n');
-      if (newline == std::string_view::npos) {
-        const size_t base = first_line ? read_buffer_.size() : 0;
-        if (base > limits_.max_protocol_line_bytes ||
-            length - chunk_start >
-                limits_.max_protocol_line_bytes - base)
-          throw line_limit(over_limit_observed(base, length - chunk_start));
-        break;
-      }
-
-      const size_t base = first_line ? read_buffer_.size() : 0;
-      if (base > limits_.max_protocol_line_bytes ||
-          newline > limits_.max_protocol_line_bytes - base)
-        throw line_limit(over_limit_observed(base, newline));
-      first_line = false;
-      chunk_start += newline + 1;
-      if (chunk_start == length) break;
-    }
+    const size_t newline = std::string_view(data, length).find('\n');
+    const size_t line_bytes =
+        newline == std::string_view::npos ? length : newline;
+    const size_t base = read_buffer_.size();
+    if (base > limits_.max_protocol_line_bytes ||
+        line_bytes > limits_.max_protocol_line_bytes - base)
+      throw line_limit(over_limit_observed(base, line_bytes));
+    // One line answers one request. A byte after the line in the same read
+    // is extra data, whatever its length, so the line limit does not apply
+    // to it. Otherwise it would be read as the answer to the next request.
+    if (newline != std::string_view::npos && newline + 1 < length)
+      throw extra_response_data();
     read_buffer_.append(data, length);
   };
 
@@ -986,7 +1011,8 @@ std::string ProcessParticipant::read_line(
       if (run_interrupted()) throw RunError(run_interrupt_message());
       continue;
     }
-    if (n <= 0) throw unexpected_exit();
+    if (n < 0) throw system_call_failure("read stdout", errno);
+    if (n == 0) throw unexpected_exit();
     append_checked(buf, size_t(n));
   }
 }
@@ -1034,8 +1060,7 @@ void ProcessParticipant::wait_for(
     const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
     // The top of the loop decides between a timeout and another wait.
     if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
-    if (ready < 0)
-      throw RunError("participant '" + name_ + "': poll failed");
+    if (ready < 0) throw system_call_failure("poll", errno);
     if (descriptors[1].revents != 0) drain_stderr();
     if (descriptors[0].revents != 0) return;
   }
@@ -1087,6 +1112,13 @@ ParticipantRunError ProcessParticipant::failure(
   return ParticipantRunError(message, std::move(facts));
 }
 
+ParticipantRunError ProcessParticipant::system_call_failure(
+    const std::string &call, int error) {
+  return failure(FailureCategory::Run,
+                 "participant '" + name_ + "': " + call + " failed" +
+                     step_context() + ": " + std::strerror(error));
+}
+
 ParticipantRunError ProcessParticipant::unexpected_exit() {
   const int wait_status = terminate_child();
   std::string how = "exited unexpectedly";
@@ -1112,24 +1144,86 @@ std::string ProcessParticipant::step_context() const {
 
 int ProcessParticipant::terminate_child() {
   if (!alive_) return 0;
+  ChildProcessGroup group = send_shutdown();
+  close_stdout();
+  const int wait_status = group.terminate();
+  release_child(group);
+  return wait_status;
+}
+
+ChildProcessGroup ProcessParticipant::send_shutdown() {
   alive_ = false;
   json bye = {{"op", "shutdown"}};
   std::string data = bye.dump() + "\n";
   // Best effort: the child may be gone, or its pipe may be full. The pipe is
   // non-blocking, so this write cannot block. After a partial Step write the
-  // child reads a corrupt line instead; the group escalation below ends it.
+  // child reads a corrupt line instead; the group escalation ends it.
   (void)!write(child_stdin_, data.data(), data.size());
   close(child_stdin_);
-  close(child_stdout_);
-
-  ChildProcessGroup group(pid_, process_group_id_, [this] {
+  child_stdin_ = -1;
+  return ChildProcessGroup(pid_, process_group_id_, [this] {
     try {
       wait_draining_stderr();
     } catch (...) {
       // Keeping the tail can fail to allocate; the wait must go on.
     }
   });
-  const int wait_status = group.terminate();
+}
+
+ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
+    ChildProcessGroup &group,
+    const std::optional<Clock::time_point> &deadline, FailedCall &failed) {
+  for (;;) {
+    if (group.exited()) return ExitWait::Exited;
+    if (run_interrupted()) return ExitWait::Interrupted;
+    // Without a deadline the wait has no limit, as for `init` and `step`.
+    auto wait = std::chrono::milliseconds(10);
+    if (deadline) {
+      const Clock::duration remaining = *deadline - Clock::now();
+      if (remaining <= Clock::duration::zero()) return ExitWait::TimedOut;
+      wait = std::min(
+          wait, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+    }
+    // No descriptor tells when the child exits, so each pass polls for at
+    // most 10 ms. Stdout stays open: a child that writes during shutdown
+    // must not get EPIPE. poll ignores a closed (-1) entry.
+    pollfd descriptors[2] = {{child_stdout_, POLLIN, 0},
+                             {child_stderr_, POLLIN, 0}};
+    const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
+    if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+    if (ready < 0) {
+      failed = {"poll", errno};
+      return ExitWait::Failed;
+    }
+    if (descriptors[0].revents != 0) {
+      if (const int error = discard_stdout()) {
+        failed = {"read stdout", error};
+        return ExitWait::Failed;
+      }
+    }
+    if (descriptors[1].revents != 0) drain_stderr();
+  }
+}
+
+int ProcessParticipant::discard_stdout() {
+  // One read for each poll that reports stdout ready. The stdout pipe blocks,
+  // so a second read would wait for a child that keeps stdout open, and the
+  // deadline and the signal check would stop. EINTR goes back to the poll.
+  char buf[4096];
+  const ssize_t n = read(child_stdout_, buf, sizeof buf);
+  if (n == 0) close_stdout();
+  if (n >= 0 || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+    return 0;
+  return errno;
+}
+
+void ProcessParticipant::close_stdout() {
+  if (child_stdout_ < 0) return;
+  close(child_stdout_);
+  child_stdout_ = -1;
+}
+
+void ProcessParticipant::release_child(ChildProcessGroup &group) {
   diagnostics::process_reaped(name_, pid_, group.usage());
   // Whatever the child wrote before it exited is forwarded and kept here.
   // A descendant that escaped the group can hold the pipe open, so this read
@@ -1148,14 +1242,48 @@ int ProcessParticipant::terminate_child() {
   arenas_.release();
   clock_region_ = MappedRegion();
   working_directory_.reset();
-  return wait_status;
 }
 
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
-  const int wait_status = terminate_child();
-  const std::string when =
-      steps_sent_ == 0 ? " at shutdown" : " at shutdown after " + last_step();
+  reject_unrequested_output();
+  check_shutdown_exit(stop_child());
+}
+
+ProcessParticipant::ShutdownExit ProcessParticipant::stop_child() {
+  // The bound starts before the shutdown line, as a Step deadline does.
+  const std::optional<Clock::time_point> deadline = deadline_from_now();
+  ChildProcessGroup group = send_shutdown();
+  FailedCall failed;
+  const ExitWait waited = wait_for_exit(group, deadline, failed);
+  close_stdout();
+  // The child already had its time: a late child is ended at once.
+  const int wait_status = waited == ExitWait::Exited ? group.terminate()
+                                                     : group.escalate();
+  release_child(group);
+  return {waited, wait_status, failed};
+}
+
+void ProcessParticipant::check_shutdown_exit(const ShutdownExit &ended) {
+  const ExitWait waited = ended.waited;
+  const int wait_status = ended.wait_status;
+  if (waited == ExitWait::Interrupted)
+    throw RunError(run_interrupt_message());
+  const std::string after_step =
+      steps_sent_ == 0 ? "" : " after " + last_step();
+  if (waited == ExitWait::Failed)
+    throw failure(FailureCategory::Run,
+                  "participant '" + name_ + "': " + ended.failed.call +
+                      " failed during shutdown" + after_step + ": " +
+                      std::strerror(ended.failed.error),
+                  wait_status);
+  if (waited == ExitWait::TimedOut)
+    throw failure(FailureCategory::Timeout,
+                  "participant '" + name_ + "' did not exit within " +
+                      std::to_string(participant_timeout_->count()) +
+                      " ms after shutdown" + after_step,
+                  wait_status);
+  const std::string when = " at shutdown" + after_step;
   if (WIFEXITED(wait_status) && WEXITSTATUS(wait_status) != 0)
     throw failure(FailureCategory::Exit,
                   "participant '" + name_ + "' exited with status " +

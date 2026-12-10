@@ -22,10 +22,32 @@ init line.
 
 The child gets three descriptors from the runner: stdin, stdout and stderr.
 All descriptors that the runner holds while it starts a participant close on
-exec. Thus the child does not get the Recording, the pipes of other
-participants, the Arena and clock-region files, or the diagnostics outputs.
-The child opens an Arena or the clock
-region by its path.
+exec. This includes the descriptors that the runner opens and the descriptors
+above stderr that the runner inherits from the process that started it: the
+runner marks the inherited ones close-on-exec at start. Thus the child does
+not get the Recording, the pipes of other participants, the Arena and
+clock-region files, the diagnostics outputs, or the `scopes/events.bin` of a
+`sil profile --collector scopes` capture. The child opens an Arena or the
+clock region by its path. Compatibility: this document never offered a
+descriptor that the runner inherits, so a conforming participant does not
+use one.
+
+The child gets these three descriptors also when the runner itself starts
+with stdin, stdout or stderr closed. The runner then opens `/dev/null` on each
+closed one at start, so its own output cannot go into the Recording or a pipe.
+The child starts with the default `SIGPIPE` disposition, although the runner
+ignores `SIGPIPE`. The runner leaves the other signal dispositions as they
+are.
+
+Compatibility: the protocol lines do not change. Before, a child started with
+`SIGPIPE` ignored, so a write to a closed pipe gave `EPIPE`. Now the default
+disposition ends the child instead. In a Run that passes, the runner reads
+the child's stdout and stderr until it reaps the child. Thus a conforming
+participant cannot get `SIGPIPE` from the runner's pipes. After a Run
+failure, the runner can close these pipes first. A child that still writes
+can then end by `SIGPIPE`, but the Run has failed already. A participant that
+writes to another pipe, for example into `head`, now ends as its author
+expects. Python participants do not change: Python ignores `SIGPIPE` itself.
 
 Changing directory must not strand commands written for the earlier launch
 contract. Before the fork, the kernel resolves each command word that names a
@@ -122,6 +144,16 @@ Run failure (exit
 1) naming the participant and initialization phase. Without the option, the
 wait remains unlimited for compatibility.
 
+Before `init`, the kernel waits for the child to start its program (`exec`).
+A child can stop before `exec`, for example on a job-control signal. The
+same `N`-millisecond bound applies to this wait. When it expires, the kernel
+kills the child, and the Run fails with category `timeout` and the message
+`participant 'x': timeout waiting for exec during initialization`. A
+termination signal to the runner ends this wait with category `interrupted`.
+Without the option, only a termination signal ends it. Compatibility: before,
+the kernel waited for `exec` without a limit and did not see a termination
+signal during this wait.
+
 The child echoes the highest offered protocol it supports. An absent
 `ready.protocol` means 1. If a child answers 1 (or omits the field) to an offer
 of 2, the kernel uses only slot zero and applies the established inline fallback
@@ -159,6 +191,66 @@ exactly one of `data` or `shm_seq`; `shm_slot` accompanies `shm_seq` under
 protocol 2. The representation present on the line is authoritative. A child
 failure at Step time is a run failure, not a Manifest error; only a `fail`
 answering `init` is a Manifest error.
+
+### One response line per request
+
+The child writes exactly one line for each `init` and each `step` request, and
+no line for `shutdown`. The kernel checks this rule at two points:
+
+- When it reads a response line, the kernel checks that no byte follows that
+  line in the same read. The line limit (`--max-protocol-line-bytes`) applies
+  only to the response line. Extra data of any length is a `protocol`
+  failure, not a `guard` failure.
+- Before it writes the next request (`step` or `shutdown`), the kernel checks
+  without a wait that stdout has no data.
+
+Data at one of these points is a `protocol` failure (exit 1). The diagnostic
+names the participant and the request whose response had the extra data, for
+example `participant 'x': extra data after the step_done response of Step 4
+at virtual time 40000000 ns`, or `extra data after the ready response during
+initialization`. The failure report gives that Step in `step_index` and
+`virtual_time_ns`. The kernel publishes no output of a Step whose response
+had extra data in the same read.
+
+Limit: without sequence numbers, the kernel cannot find a stray line that
+arrives after its check and before the real answer. It reads that line as the
+answer to the next request. Thus stdout stays reserved for protocol lines.
+Write logs and debug output to stderr.
+
+### Inline base64
+
+`data` is RFC 4648 base64 with the standard alphabet (`A-Z`, `a-z`, `0-9`,
+`+`, `/`). Padding with `=` is optional. When padding is present, it is one or
+two `=` at the end, and it completes the last group of 4 characters. The
+kernel rejects these forms as a `protocol` failure that names the
+participant, the Channel and the Step:
+
+- a `=` that is not at the end, or any character after the padding;
+- more than two `=`;
+- padding that does not end a group of 4 characters;
+- a length without padding that leaves one character in the last group
+  (length mod 4 is 1).
+
+`QUFB`, `QUE=`, `QUE`, `QQ==` and `QQ` are valid. `QUFB=junk`, `QQ=Q`, `Q===`
+and `QUFBQ` are not.
+
+The kernel checks this form before it applies the inline byte budget
+(`--max-step-inline-payload-bytes`). Thus malformed base64 is a `protocol`
+failure that names the Channel, also when its decoded size is above the
+budget.
+
+Compatibility: these two rules (framing and base64) apply from the release
+after v0.4.0 on. Earlier kernels read a second line as the answer to the next
+request, and stopped base64 decoding at the first `=`. A conforming participant
+writes one line per request and standard base64, so it is not affected. The
+kernel's own `data` encoding does not change, and the Recording of a valid Run
+does not change.
+
+Compatibility (PR #455 review): extra data after a response line in the same
+read that was longer than the line limit was a `guard` failure. Now it is a
+`protocol` failure that names the Step. Base64 data with a `=` inside it and
+a decoded size above the inline byte budget was a `guard` failure. Now it is
+a `protocol` failure that names the Channel.
 
 The same `--participant-timeout-ms N` deadline starts anew before the kernel
 writes every `step` request. It covers the write of the request and the
@@ -250,8 +342,45 @@ After the run, the kernel sends:
 The child exits without another protocol response. Its exit status is still
 read: a child that exits nonzero, or dies on a signal, fails the Run with
 status 1 even though every Step succeeded, because work a participant only
-finishes at shutdown can fail there. A child that does not exit on its own is
-sent SIGTERM and then, if it still does not exit, SIGKILL. The child becomes
+finishes at shutdown can fail there.
+
+The kernel waits for the direct child to exit. With `--participant-timeout-ms
+N`, the wait is `N` milliseconds of wall-clock time. It starts before the
+kernel writes the `shutdown` line. Without the option, and for a participant
+that `--hold-deadline` names, the wait has no limit, as for `init` and `step`.
+During the wait, the kernel keeps the child's stdout open. It reads and
+discards each byte that the child writes after `shutdown`, so such a write
+never gets `EPIPE`. It keeps reading stderr too. A termination signal to the
+runner ends the wait with category `interrupted`. When the bound expires, the
+kernel sends SIGTERM to the child, then SIGKILL if the child does not exit.
+That Run fails with category `timeout`. The failure report names the
+participant, its last Step, and the signal that ended it. A child that exits
+nonzero, or dies on a signal that the kernel did not send, stays category
+`exit`. The kernel reads stdout one time for each `poll` that shows data, so a
+child that writes and keeps stdout open cannot stop the wait. A failed `poll`,
+or a failed `read` of stdout, ends the wait at once. The kernel then ends the
+child as for an expired bound, and the Run fails with category `run`. The
+message names the call and its system error, for example `participant 'x':
+read stdout failed during shutdown after Step 9 at virtual time 9 ns: Bad
+file descriptor`.
+
+Compatibility (#428): before, the kernel closed stdout at once and gave the
+child about 2 s, then sent SIGTERM, and reported that signal as category
+`exit`. Without `--participant-timeout-ms`, or with a bound of 2 s or more,
+a conforming participant that exits within 2 s behaves as before. With a
+bound of less than 2 s, the bound applies, not the old grace: a participant
+that exits within about 2 s after `shutdown` but after the bound passed
+before, and now fails with category `timeout`. Give a bound that is longer
+than the shutdown time of each participant. A slower participant that failed
+before now passes. Without
+`--participant-timeout-ms`, a participant that never exits now hangs the Run,
+as a hung Step does, instead of failing after about 3 s. A failed `poll` or
+`read` during the wait was tried again or ignored; now it fails the Run with
+category `run`.
+
+On a failure path, for example after a missed Step deadline or an unexpected
+exit, the Run already failed: the child gets a short fixed grace, then
+SIGTERM, then SIGKILL. The child becomes
 the leader of a private process group before `exec`, so both signals address
 the Process participant and its descendants. The kernel waits for that group
 to drain during the bounded TERM/KILL grace periods even if the direct child
@@ -311,7 +440,20 @@ Inputs arrive already merged in global publish order; transport handling never
 reorders them.
 
 Arena creation or mapping failure is a Manifest/environment error and
-exits with status 2 before the participant starts. A stale `shm_seq`, an arena
+exits with status 2 before the participant starts. The kernel reserves the
+blocks of each Arena and of the clock region when it creates the file
+(`posix_fallocate` on Linux, `fcntl(F_PREALLOCATE)` and `ftruncate` on macOS).
+A macOS file system that does not support `F_PREALLOCATE` gets the blocks by
+writes of zeros (`pwrite`). A temp file system without room for an Arena therefore fails at startup, and
+the diagnostic names the failed call, the file and the system error, for
+example `posix_fallocate failed for '/tmp/sil_arena_Ab12Cd': No space left on
+device`. A clock region that cannot be created is a Run failure (exit 1) with
+the same detail. Before #432 the file was sparse: on Linux a full file system
+ended the runner with `SIGBUS` at the first write, with no diagnostic. On a
+macOS file system without `F_PREALLOCATE`, the file stayed sparse until this
+review fix (PR #455). The file
+contents stay zero and the layout does not change, so the change is compatible
+for a conforming child. A stale `shm_seq`, an arena
 length beyond capacity, or a payload beyond capacity is a runtime failure and
 exits with status 1. The diagnostics identify the participant and, where
 applicable, the channel.

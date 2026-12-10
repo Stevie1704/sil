@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -10,10 +11,13 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT
+from sil.fmi.description import library_suffix
+from test_replay_bounded import ticks_at, write_recording
 from toys import add_slow_subscriber, toy_manifest
 
 
 FAILURE_MODES = ROOT / "tests" / "participants" / "failure_modes.py"
+TIMEOUT_PARTICIPANT = ROOT / "tests" / "participants" / "timeout.py"
 
 # A 10 ms Step period, so the failing Step at 30 ms is Step index 3.
 STEP_PERIOD_NS = 10_000_000
@@ -85,6 +89,32 @@ def test_signal_is_reported_with_signal_number_and_time(sil_run, tmp_path):
     assert report["step_index"] == 3
 
 
+def test_signal_at_shutdown_is_reported_as_exit(sil_run, tmp_path):
+    # FAIL_AT_NS lies past the end, so every Step succeeds.
+    manifest = toy_manifest(duration_ns=FAIL_AT_NS)
+    manifest.add_process(
+        "controller",
+        command=[
+            sys.executable, str(FAILURE_MODES), "segv_at_shutdown",
+            str(FAIL_AT_NS),
+        ],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    path = manifest.write(tmp_path / "segv.json").path
+
+    proc, report_path = run(
+        sil_run, path, "--participant-timeout-ms", "5000"
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "exit"
+    assert report["participant"] == "controller"
+    assert report["signal"] == 11
+    assert report["step_index"] == 2
+    assert report["virtual_time_ns"] == 20_000_000
+
+
 def test_protocol_violation_is_reported_as_protocol(sil_run, tmp_path):
     proc, report_path = run(sil_run, failing_manifest(tmp_path, "protocol"))
 
@@ -95,6 +125,33 @@ def test_protocol_violation_is_reported_as_protocol(sil_run, tmp_path):
     assert report["virtual_time_ns"] == FAIL_AT_NS
     assert report["step_index"] == 3
     assert "expected step_done" in report["message"]
+
+
+def test_extra_response_line_is_reported_with_its_step(sil_run, tmp_path):
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        command=[
+            sys.executable,
+            str(ROOT / "tests" / "participants" / "framing_fault.py"),
+            "extra", str(FAIL_AT_NS), "0",
+        ],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    proc, report_path = run(
+        sil_run, manifest.write(tmp_path / "extra.json").path
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "protocol"
+    assert report["participant"] == "controller"
+    assert report["virtual_time_ns"] == FAIL_AT_NS
+    assert report["step_index"] == 3
+    assert report["message"] == (
+        "participant 'controller': extra data after the step_done response "
+        "of Step 3 at virtual time 30000000 ns"
+    )
 
 
 def publishing_manifest(tmp_path: Path, mode: str) -> Path:
@@ -142,6 +199,35 @@ def test_route_overflow_names_the_publisher_and_step(sil_run, tmp_path):
     assert report["message"].endswith(
         " during Step 3 at virtual time 30000000 ns"
     )
+
+
+def test_replay_route_overflow_names_the_replay_and_virtual_time(
+    sil_run, tmp_path
+):
+    # Two recorded Messages at the same instant overflow a route of capacity 1.
+    recording = write_recording(
+        tmp_path / "ticks.mcap", ticks_at(FAIL_AT_NS, FAIL_AT_NS)
+    )
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_channel("ticks", schema="toy.Counter")
+    manifest.add_replay("rep", recording=str(recording), channels=["ticks"])
+    add_slow_subscriber(manifest, capacity=1)
+    path = manifest.write(tmp_path / "replay.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "run"
+    assert report["participant"] == "rep"
+    assert report["virtual_time_ns"] == FAIL_AT_NS
+    assert report["step_index"] is None
+    assert report["message"].startswith(
+        "participant 'rep': subscriber route capacity exceeded: ")
+    assert "publisher 'rep'" in report["message"]
+    assert "policy 'fail'" in report["message"]
+    assert report["message"].endswith(" at virtual time 30000000 ns")
+    assert report["message"] in proc.stderr
 
 
 @pytest.mark.parametrize(
@@ -228,3 +314,141 @@ def test_successful_run_writes_no_report_and_removes_a_stale_one(
     assert proc.returncode == 0, proc.stderr
     assert report_path == stale
     assert not report_path.exists()
+
+
+def test_pipe_failure_is_a_spawn_failure_with_the_errno_text(
+    sil_run, tmp_path
+):
+    # #430: a descriptor limit that the runner reaches at the participant's
+    # pipes. The runner opens a different number of descriptors before the
+    # spawn on each platform, so the test raises the limit until the first
+    # Run gets that far.
+    path = failing_manifest(tmp_path, "exit")
+
+    def limit_descriptors(limit):
+        return lambda: resource.setrlimit(
+            resource.RLIMIT_NOFILE,
+            (limit, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+
+    for limit in range(4, 128):
+        report_path = Path(str(tmp_path / "out.mcap") + ".failure.json")
+        report_path.unlink(missing_ok=True)
+        proc = subprocess.run(
+            [str(sil_run), str(path), "-o", str(tmp_path / "out.mcap")],
+            capture_output=True, text=True, cwd=tmp_path,
+            preexec_fn=limit_descriptors(limit))
+        if not report_path.exists():
+            continue
+        report = json.loads(report_path.read_text())
+        if report["category"] == "spawn":
+            break
+    else:
+        pytest.fail("no descriptor limit stopped the Run at the spawn")
+
+    assert proc.returncode == 1, proc.stderr
+    assert report["participant"] == "controller"
+    assert report["message"] == (
+        "participant 'controller': pipe failed: Too many open files")
+    assert report["message"] in proc.stderr
+
+
+def test_native_library_without_init_is_a_manifest_error(
+    sil_run, build_dir, tmp_path
+):
+    # #430: the runner closes the library before it reports the error. The
+    # FMU fixture is a shared library that exports no sil_participant_init.
+    library = build_dir / f"ArrayEcho{library_suffix()}"
+    manifest = toy_manifest(duration_ns=STEP_PERIOD_NS)
+    manifest.add_native("controller", library=str(library))
+    path = manifest.write(tmp_path / "no_init.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 2, proc.stderr
+    assert (
+        "participant 'controller': library exports no sil_participant_init"
+    ) in proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "manifest"
+
+
+def test_stdout_read_failure_names_the_step_and_the_errno_text(
+    sil_run, build_dir, tmp_path
+):
+    # #432: a failed read of the child's stdout is not a child exit. The
+    # native fixture replaces the runner's read end at 5 ms, so the read for
+    # the Step at 10 ms fails with EBADF while the child still runs.
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        # Fails only after the Run has ended, so the child answers every Step.
+        command=[sys.executable, str(FAILURE_MODES), "exit", "1000000000"],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    manifest.add_native(
+        "breaker", library=str(build_dir / "stdout_breaker.silp"))
+    path = manifest.write(tmp_path / "read.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["message"] == (
+        "participant 'controller': read stdout failed during Step 1 at "
+        "virtual time 10000000 ns: Bad file descriptor")
+    assert report["category"] == "run"
+    assert report["participant"] == "controller"
+    assert report["step_index"] == 1
+    assert report["virtual_time_ns"] == STEP_PERIOD_NS
+    assert "exited unexpectedly" not in proc.stderr
+
+
+def test_stdout_read_failure_during_shutdown_names_the_errno_text(
+    sil_run, build_dir, tmp_path
+):
+    # The one Step of the Process participant is at 0 ns; the fixture breaks
+    # the read end at 5 ms. The child takes 3 s to exit after `shutdown`, so
+    # the shutdown wait reads the broken end before the child exits.
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        command=[sys.executable, str(TIMEOUT_PARTICIPANT), "slow-exit"],
+        step_period_ns=100_000_000,
+    )
+    manifest.add_native(
+        "breaker", library=str(build_dir / "stdout_breaker.silp"))
+    path = manifest.write(tmp_path / "shutdown_read.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["message"] == (
+        "participant 'controller': read stdout failed during shutdown after "
+        "Step 0 at virtual time 0 ns: Bad file descriptor")
+    assert report["category"] == "run"
+    assert report["participant"] == "controller"
+
+
+def test_exec_failure_is_a_spawn_failure_with_the_errno_text(
+    sil_run, tmp_path
+):
+    # The file is executable, so the Manifest accepts it, but exec cannot
+    # find its interpreter. The child reports the errno, and the runner
+    # names it.
+    program = tmp_path / "missing_interpreter"
+    program.write_text("#!/nonexistent/interpreter\n")
+    program.chmod(0o755)
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process("controller", command=[str(program)],
+                         step_period_ns=STEP_PERIOD_NS)
+    proc, report_path = run(
+        sil_run, manifest.write(tmp_path / "m.json").path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "spawn"
+    assert report["participant"] == "controller"
+    assert report["step_index"] is None
+    assert report["message"] == (
+        "participant 'controller': exec failed: No such file or directory")

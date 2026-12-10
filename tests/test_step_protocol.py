@@ -2,6 +2,7 @@
 
 import json
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from sil.testing import participant_command
 
 from conftest import COMPAT_ROUTE_CAPACITY, ROOT
 from test_run_boundary import ARRAY_SCHEMAS, ARRAY_TYPES, read_mcap
+from toys import toy_manifest
 
 
 def payload(message_id):
@@ -449,3 +451,199 @@ class TestInitializationFailure:
         proc = run_sil(self.manifest(tmp_path, "FailAtInit"))
         assert proc.returncode == 1, proc.stderr
         assert "the participant's own initialization failed" in proc.stderr
+
+
+FRAMING_FAULT = ROOT / "tests" / "participants" / "framing_fault.py"
+FRAMING_PERIOD_NS = 10_000_000
+
+
+def _failure_report(proc):
+    return json.loads(Path(str(proc.mcap_path) + ".failure.json").read_text())
+
+
+def _recorded_seqs(path, channel):
+    _, messages = read_mcap(path)
+    return [
+        struct.unpack("<Qq", data)[0]
+        for topic, _, data in messages
+        if topic == channel
+    ]
+
+
+class TestResponseFraming:
+    """One response line answers one request (docs/step-protocol.md)."""
+
+    def manifest(self, tmp_path, *args, slow_peer_ms=None, duration_ns=50_000_000):
+        m = toy_manifest(duration_ns=duration_ns)
+        m.add_channel("ticks", schema="toy.Counter")
+        m.add_process(
+            "chatty",
+            command=[sys.executable, str(FRAMING_FAULT), *map(str, args)],
+            step_period_ns=FRAMING_PERIOD_NS,
+            publishes=["ticks"],
+        )
+        if slow_peer_ms is not None:
+            # Declared after `chatty`, so it steps after it in each slot and
+            # holds the kernel before chatty's next request.
+            m.add_process(
+                "slow",
+                command=[sys.executable, str(FRAMING_FAULT), "slow",
+                         str(slow_peer_ms)],
+                step_period_ns=FRAMING_PERIOD_NS,
+            )
+        return m.write(tmp_path / "framing.json").path
+
+    def test_two_lines_for_one_step_fail_and_publish_nothing_from_it(
+        self, run_sil, tmp_path
+    ):
+        proc = run_sil(self.manifest(tmp_path, "extra", 20_000_000, 0))
+
+        assert proc.returncode == 1, proc.stderr
+        assert (
+            "participant 'chatty': extra data after the step_done response "
+            "of Step 2 at virtual time 20000000 ns"
+        ) in proc.stderr
+        report = _failure_report(proc)
+        assert report["category"] == "protocol"
+        assert report["participant"] == "chatty"
+        assert report["step_index"] == 2
+        assert report["virtual_time_ns"] == 20_000_000
+        assert _recorded_seqs(proc.mcap_path, "ticks") == [0, 10_000_000]
+
+    def test_a_late_second_line_fails_before_the_next_step(
+        self, run_sil, tmp_path
+    ):
+        proc = run_sil(
+            self.manifest(tmp_path, "extra", 20_000_000, 50, slow_peer_ms=200)
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        assert (
+            "extra data after the step_done response of Step 2 at virtual "
+            "time 20000000 ns"
+        ) in proc.stderr
+        report = _failure_report(proc)
+        assert report["category"] == "protocol"
+        assert report["step_index"] == 2
+        assert 30_000_000 not in _recorded_seqs(proc.mcap_path, "ticks")
+
+    def test_an_extra_line_after_ready_fails_initialization(
+        self, run_sil, tmp_path
+    ):
+        proc = run_sil(self.manifest(tmp_path, "ready", 0))
+
+        assert proc.returncode == 1, proc.stderr
+        assert (
+            "participant 'chatty': extra data after the ready response "
+            "during initialization"
+        ) in proc.stderr
+        report = _failure_report(proc)
+        assert report["category"] == "protocol"
+        assert report["step_index"] is None
+
+    def test_an_extra_line_after_the_last_step_fails_before_shutdown(
+        self, run_sil, tmp_path
+    ):
+        proc = run_sil(
+            self.manifest(tmp_path, "extra", 40_000_000, 50, slow_peer_ms=200)
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        assert (
+            "extra data after the step_done response of Step 4 at virtual "
+            "time 40000000 ns"
+        ) in proc.stderr
+        assert _failure_report(proc)["category"] == "protocol"
+
+
+    def test_long_extra_data_is_a_protocol_failure_not_a_line_limit(
+        self, sil_run, tmp_path
+    ):
+        # The extra bytes follow a valid line in the same read and are longer
+        # than the line limit. They are extra data, not a too long line.
+        out = tmp_path / "out.mcap"
+        proc = subprocess.run(
+            [str(sil_run), str(self.manifest(tmp_path, "junk", 20_000_000, 300)),
+             "--max-protocol-line-bytes", "200", "-o", str(out)],
+            capture_output=True, text=True, cwd=tmp_path,
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        report = json.loads(Path(f"{out}.failure.json").read_text())
+        assert report["category"] == "protocol"
+        assert report["message"] == (
+            "participant 'chatty': extra data after the step_done response "
+            "of Step 2 at virtual time 20000000 ns"
+        )
+
+
+class TestInlineBase64:
+    """Inline payloads are RFC 4648 base64 with optional padding."""
+
+    def manifest(self, tmp_path, data, byte_size):
+        m = Manifest(duration_ns=10_000_000)
+        m.add_schemas({
+            "raw.Bytes": {
+                "fields": [
+                    {"name": f"b{i}", "type": "u8"} for i in range(byte_size)
+                ]
+            }
+        })
+        m.add_channel("bytes", schema="raw.Bytes")
+        m.add_process(
+            "encoder",
+            command=[sys.executable, str(FRAMING_FAULT), "data", data],
+            step_period_ns=FRAMING_PERIOD_NS,
+            publishes=["bytes"],
+        )
+        return m.write(tmp_path / "base64.json").path
+
+    @pytest.mark.parametrize(
+        ("data", "decoded"),
+        [("QUFB", b"AAA"), ("QUE=", b"AA"), ("QUE", b"AA"), ("QQ==", b"A"),
+         ("QQ", b"A")],
+    )
+    def test_padded_and_unpadded_base64_decode(
+        self, run_sil, tmp_path, data, decoded
+    ):
+        proc = run_sil(self.manifest(tmp_path, data, len(decoded)))
+
+        assert proc.returncode == 0, proc.stderr
+        _, messages = read_mcap(proc.mcap_path)
+        assert [payload for _, _, payload in messages] == [decoded]
+
+    @pytest.mark.parametrize("data", ["QUFB=junk", "QQ=Q", "Q===", "QUFBQ"])
+    def test_malformed_base64_is_a_protocol_failure(
+        self, run_sil, tmp_path, data
+    ):
+        proc = run_sil(self.manifest(tmp_path, data, 1))
+
+        assert proc.returncode == 1, proc.stderr
+        report = _failure_report(proc)
+        assert report["category"] == "protocol"
+        assert report["participant"] == "encoder"
+        assert report["step_index"] == 0
+        assert "participant 'encoder' channel 'bytes': invalid base64" in (
+            report["message"]
+        )
+        assert "during Step 0 at virtual time 0 ns" in report["message"]
+
+    def test_malformed_base64_over_the_inline_budget_is_a_protocol_failure(
+        self, sil_run, tmp_path
+    ):
+        # The length and the end are valid, and the decoded size is above the
+        # budget, but a '=' is inside the data. Malformed base64 is a
+        # protocol failure, whatever its size.
+        out = tmp_path / "out.mcap"
+        proc = subprocess.run(
+            [str(sil_run), str(self.manifest(tmp_path, "QQ=QQUFBQUFBQUFB", 1)),
+             "--max-step-inline-payload-bytes", "8", "-o", str(out)],
+            capture_output=True, text=True, cwd=tmp_path,
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        report = json.loads(Path(f"{out}.failure.json").read_text())
+        assert report["category"] == "protocol"
+        assert "participant 'encoder' channel 'bytes': invalid base64" in (
+            report["message"]
+        )

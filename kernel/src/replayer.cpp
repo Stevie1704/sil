@@ -6,6 +6,23 @@
 
 namespace sil {
 
+namespace {
+
+// A Run failure of Replay participant `name` at `now_ns`, with category `run`.
+// A Replay participant has no Step, so the report has no step index.
+ParticipantRunError replay_failure(const std::string &name, const char *cause,
+                                   uint64_t now_ns) {
+  FailureFacts facts;
+  facts.participant = name;
+  facts.virtual_time_ns = now_ns;
+  return ParticipantRunError("participant '" + name + "': " + cause +
+                                 " at virtual time " + std::to_string(now_ns) +
+                                 " ns",
+                             std::move(facts));
+}
+
+}  // namespace
+
 Replayer::Replayer(Engine &engine, const std::string &name,
                    const ReplaySpec &spec,
                    const std::filesystem::path &base_dir)
@@ -109,8 +126,10 @@ void Replayer::publish_due(uint64_t now_ns) {
       reader_->advance();
       skip_unreplayed();
     }
+  } catch (const PublishError &e) {
+    throw replay_failure(name_, e.what(), now_ns);
   } catch (const RecordingError &e) {
-    throw RunError("participant '" + name_ + "' failed: " + e.what());
+    throw replay_failure(name_, e.what(), now_ns);
   }
 }
 
