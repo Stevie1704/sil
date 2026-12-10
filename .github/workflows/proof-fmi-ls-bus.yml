@@ -20,6 +20,10 @@ name: proof-fmi-ls-bus
 # from whatever laptop wrote it.
 
 on:
+  # Weekly, so a moved or changed external input shows before an
+  # unrelated pull request fails on it. One day, one hour per proof.
+  schedule:
+    - cron: '17 5 * * 6'
   workflow_dispatch:
   pull_request:
     paths:
