@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -99,3 +100,69 @@ def test_a_code_block_keeps_its_text(tmp_path: Path):
 
     assert (out / "docs" / "fmi.md").read_text() == (
         f"{sample}[ABI]({BLOB}/include/a.h)\n")
+
+
+# Links that GitHub renders with anchors: every anchor must name a heading.
+LINKING_PAGES = [*sorted((ROOT / "docs").rglob("*.md")),
+                 ROOT / "README.md", ROOT / "SUPPORT.md", ROOT / "DESIGN.md"]
+FENCE = re.compile(r"^\s*(```|~~~)")
+ANCHOR_LINK = re.compile(r"\]\(([^)\s#:]*\.md)?#([^)\s]+)\)")
+
+# The `running.md` anchors that links named at v0.4.0 (618fc6f). Release notes
+# and external bookmarks keep them, so they stay valid after the split (#447).
+RELEASED_RUNNING_ANCHORS = [
+    "benchmark-repeated-runs", "failure-report", "html-reports",
+    "managed-platform-example", "measure-a-run",
+    "migrate-from-schema-version-1", "process-participant-command",
+    "process-participant-descendants", "profile-a-run", "provenance-mode",
+    "provenance-side-car", "record-modes",
+    "record-modes-and-the-determinism-check", "recording-digest",
+    "run-contract", "source-scopes", "start-a-participant",
+    "validate-a-manifest", "virtual-clock-shim-for-opaque-posix-vecus",
+    "what-the-measurements-mean",
+]
+
+
+def _prose_lines(path: Path) -> list[str]:
+    """The lines of `path` outside fenced code blocks."""
+    lines, fenced = [], False
+    for line in path.read_text().splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced:
+            lines.append(line)
+    return lines
+
+
+def _anchors(path: Path) -> set[str]:
+    """The heading anchors of `path`, as GitHub or MkDocs make them."""
+    anchors: set[str] = set()
+    seen: tuple[dict[str, int], dict[str, int]] = ({}, {})
+    for line in _prose_lines(path):
+        heading = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if not heading:
+            continue
+        text = re.sub(r"[^\w\- ]", "", heading.group(1).lower()).strip()
+        # GitHub keeps each space as a hyphen; MkDocs merges hyphen runs.
+        for counts, slug in zip(seen, (text.replace(" ", "-"),
+                                       re.sub(r"[-\s]+", "-", text))):
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            anchors.add(f"{slug}-{n}" if n else slug)
+    return anchors
+
+
+def test_every_anchor_link_names_a_heading_of_its_target():
+    broken = []
+    for page in LINKING_PAGES:
+        for line in _prose_lines(page):
+            for target, anchor in ANCHOR_LINK.findall(line):
+                file = (page.parent / target).resolve() if target else page
+                if not file.is_file() or anchor not in _anchors(file):
+                    broken.append(f"{page.relative_to(ROOT)}: {target}#{anchor}")
+    assert broken == []
+
+
+@pytest.mark.parametrize("anchor", RELEASED_RUNNING_ANCHORS)
+def test_a_released_running_anchor_still_resolves(anchor: str):
+    assert anchor in _anchors(ROOT / "docs" / "running.md")
