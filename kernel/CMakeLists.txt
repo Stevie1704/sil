@@ -4,6 +4,7 @@ set(SIL_KERNEL_SOURCES
   src/interceptor.cpp
   src/engine.cpp
   src/failure_report.cpp
+  src/inherited_descriptors.cpp
   src/clock_shim.cpp
   src/mapped_region.cpp
   src/owned_directory.cpp

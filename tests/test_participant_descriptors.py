@@ -84,3 +84,22 @@ def test_a_participant_of_a_diagnostics_run_gets_no_runner_descriptor(
         assert status.read() == b""
     assert proc.returncode == 0, proc.stderr
     assert json.loads(report.read_text()) == {}
+
+
+def test_a_descriptor_the_runner_inherits_does_not_reach_a_participant(
+        sil_run, tmp_path):
+    # #431: a supervisor can start the runner with an extra open descriptor,
+    # as `sil profile --collector scopes` does with events.bin.
+    report = tmp_path / "descriptors.json"
+    inherited = os.open(tmp_path / "inherited.bin",
+                        os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        proc = subprocess.run(
+            [str(sil_run), str(manifest(tmp_path / "m.json", report)),
+             "-o", str(tmp_path / "run.mcap")],
+            capture_output=True, text=True, cwd=tmp_path,
+            pass_fds=(inherited,))
+    finally:
+        os.close(inherited)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(report.read_text()) == {}
