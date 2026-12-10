@@ -188,7 +188,9 @@ The child writes exactly one line for each `init` and each `step` request, and
 no line for `shutdown`. The kernel checks this rule at two points:
 
 - When it reads a response line, the kernel checks that no byte follows that
-  line in the same read.
+  line in the same read. The line limit (`--max-protocol-line-bytes`) applies
+  only to the response line. Extra data of any length is a `protocol`
+  failure, not a `guard` failure.
 - Before it writes the next request (`step` or `shutdown`), the kernel checks
   without a wait that stdout has no data.
 
@@ -228,6 +230,10 @@ request, and stopped base64 decoding at the first `=`. A conforming participant
 writes one line per request and standard base64, so it is not affected. The
 kernel's own `data` encoding does not change, and the Recording of a valid Run
 does not change.
+
+Compatibility (PR #455 review): extra data after a response line in the same
+read that was longer than the line limit was a `guard` failure. Now it is a
+`protocol` failure that names the Step.
 
 The same `--participant-timeout-ms N` deadline starts anew before the kernel
 writes every `step` request. It covers the write of the request and the

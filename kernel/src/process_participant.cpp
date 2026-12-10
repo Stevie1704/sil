@@ -873,11 +873,7 @@ std::string ProcessParticipant::request_response(
   // The deadline starts before the write, so it covers the complete exchange.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   send_line(line, deadline, step_time);
-  std::string response = read_line(deadline, step_time);
-  // One line answers one request. A byte that arrived with the answer would
-  // otherwise be read as the answer to the next request.
-  if (!read_buffer_.empty()) throw extra_response_data();
-  return response;
+  return read_line(deadline, step_time);
 }
 
 void ProcessParticipant::reject_unrequested_output() {
@@ -964,29 +960,18 @@ std::string ProcessParticipant::read_line(
   // 4 KiB, but a participant cannot make the persistent response buffer grow
   // beyond the configured line limit while it withholds the newline.
   const auto append_checked = [&](const char *data, size_t length) {
-    size_t chunk_start = 0;
-    bool first_line = true;
-    for (;;) {
-      const size_t newline =
-          std::string_view(data + chunk_start, length - chunk_start)
-              .find('\n');
-      if (newline == std::string_view::npos) {
-        const size_t base = first_line ? read_buffer_.size() : 0;
-        if (base > limits_.max_protocol_line_bytes ||
-            length - chunk_start >
-                limits_.max_protocol_line_bytes - base)
-          throw line_limit(over_limit_observed(base, length - chunk_start));
-        break;
-      }
-
-      const size_t base = first_line ? read_buffer_.size() : 0;
-      if (base > limits_.max_protocol_line_bytes ||
-          newline > limits_.max_protocol_line_bytes - base)
-        throw line_limit(over_limit_observed(base, newline));
-      first_line = false;
-      chunk_start += newline + 1;
-      if (chunk_start == length) break;
-    }
+    const size_t newline = std::string_view(data, length).find('\n');
+    const size_t line_bytes =
+        newline == std::string_view::npos ? length : newline;
+    const size_t base = read_buffer_.size();
+    if (base > limits_.max_protocol_line_bytes ||
+        line_bytes > limits_.max_protocol_line_bytes - base)
+      throw line_limit(over_limit_observed(base, line_bytes));
+    // One line answers one request. A byte after the line in the same read
+    // is extra data, whatever its length, so the line limit does not apply
+    // to it. Otherwise it would be read as the answer to the next request.
+    if (newline != std::string_view::npos && newline + 1 < length)
+      throw extra_response_data();
     read_buffer_.append(data, length);
   };
 
