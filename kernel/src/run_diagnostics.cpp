@@ -831,7 +831,7 @@ void process_spawned(const std::string &participant, pid_t pid,
 }
 
 void participant(const std::string &name, ParticipantKind kind) noexcept {
-  guarded([&](Collector &c) { c.participants.push_back({name, kind}); });
+  guarded([&](Collector &c) { c.participants.push_back({name, kind, std::nullopt}); });
 }
 
 Id task(const std::string &participant, const std::string &task,
