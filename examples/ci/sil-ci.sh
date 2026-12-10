@@ -98,7 +98,9 @@ prepare() {
     rm -rf "$work"
     mkdir "$work"
     PREPARE_WORK=$work
-    trap 'rm -rf "$PREPARE_WORK"' EXIT
+    # write_cases can exit before it moves cases.json.tmp into place.
+    PREPARE_CASES_TMP="$bundles/cases.json.tmp"
+    trap 'rm -rf "$PREPARE_WORK" "$PREPARE_CASES_TMP"' EXIT
     in_image --mount "type=bind,src=$work,dst=/work" --entrypoint sil "$image" \
         examples --dir /work/examples >/dev/null
     build_targets "$image" "$work"
