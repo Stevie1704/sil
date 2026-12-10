@@ -87,8 +87,9 @@ int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks);
 
 /* Append one output Message of the current Step. The client copies the bytes
  * and keeps the order of the calls. Returns 0, or -1 when no Step is active,
- * memory is not available, or the payload is larger than the Channel's Arena
- * slot (then the reason is set). */
+ * memory is not available, the Channel is an Arena-backed input, or the
+ * payload is larger than the Channel's Arena slot (for the last two, the
+ * reason is set). */
 int sil_step_publish(sil_step_client *client, const char *channel,
                      const void *data, size_t size);
 

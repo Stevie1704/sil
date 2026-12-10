@@ -93,8 +93,8 @@ static int echo_step(sil_step_client *client, uint64_t t, uint64_t dt,
 
 /* Feed `lines` to the loop. The response lines go to `out` (a buffer of
  * `out_size` bytes); the return value is the loop's. */
-static int run_lines(const char *lines, struct seen *seen, char *out,
-                     size_t out_size) {
+static int run_callbacks(const char *lines, const sil_step_callbacks *callbacks,
+                         char *out, size_t out_size) {
   FILE *in = tmpfile();
   FILE *response = tmpfile();
   if (in == NULL || response == NULL) {
@@ -103,14 +103,19 @@ static int run_lines(const char *lines, struct seen *seen, char *out,
   }
   fputs(lines, in);
   rewind(in);
-  sil_step_callbacks callbacks = {record_init, echo_step, seen};
-  int code = sil_step_run(in, response, &callbacks);
+  int code = sil_step_run(in, response, callbacks);
   rewind(response);
   size_t used = fread(out, 1, out_size - 1, response);
   out[used] = '\0';
   fclose(in);
   fclose(response);
   return code;
+}
+
+static int run_lines(const char *lines, struct seen *seen, char *out,
+                     size_t out_size) {
+  sil_step_callbacks callbacks = {record_init, echo_step, seen};
+  return run_callbacks(lines, &callbacks, out, out_size);
 }
 
 static void test_base64_round_trips_each_group_length(void) {
@@ -403,6 +408,35 @@ static void test_an_arena_file_shorter_than_its_slots_fails_init(void) {
   arenas_remove(&a);
 }
 
+static int publish_on_x(sil_step_client *client, uint64_t t, uint64_t dt,
+                        const sil_step_input *inputs, size_t count,
+                        void *user) {
+  (void)t, (void)dt, (void)inputs, (void)count, (void)user;
+  static const unsigned char payload[SCHEMA_SIZE] = {0xee};
+  return sil_step_publish(client, "x", payload, sizeof payload) != 0;
+}
+
+/* The Arena of an input Channel holds what the kernel writes. */
+static void test_publish_on_an_input_arena_fails_the_step(void) {
+  struct arenas a = {0};
+  put_input(&a, 0, 4, SCHEMA_SIZE, 0xc0);
+  arenas_create(&a);
+  char lines[2048], out[1024];
+  init_with_arenas(lines, sizeof lines, &a, 2,
+                   "{\"op\":\"step\",\"t\":0,\"dt\":10,\"in\":[]}\n");
+  sil_step_callbacks callbacks = {NULL, publish_on_x, NULL};
+  CHECK(run_callbacks(lines, &callbacks, out, sizeof out) == 0);
+  CHECK(strcmp(out, "{\"op\":\"ready\",\"protocol\":2}\n"
+                    "{\"op\":\"fail\",\"reason\":"
+                    "\"channel 'x' is an input\"}\n") == 0);
+  unsigned char x[SLOTS * STRIDE];
+  FILE *file = fopen(a.x, "rb");
+  CHECK(file != NULL && fread(x, 1, sizeof x, file) == sizeof x);
+  if (file != NULL) fclose(file);
+  CHECK(memcmp(x, a.x_bytes, sizeof x) == 0);
+  arenas_remove(&a);
+}
+
 static void test_init_failure_keeps_its_class_and_reason(void) {
   char out[512];
   struct seen manifest = {.fail_init = 1,
@@ -427,21 +461,11 @@ static int fail_init_silently(sil_step_client *client, const char *name,
 /* Like the Python endpoint: only a deliberate rejection is a Manifest
  * error. */
 static void test_init_failure_without_a_class_is_a_run_failure(void) {
-  FILE *in = tmpfile();
-  FILE *response = tmpfile();
-  CHECK(in != NULL && response != NULL);
-  if (in == NULL || response == NULL) return;
-  fputs(INIT_X_Y SHUTDOWN, in);
-  rewind(in);
   sil_step_callbacks callbacks = {fail_init_silently, NULL, NULL};
-  CHECK(sil_step_run(in, response, &callbacks) == 0);
   char out[256];
-  rewind(response);
-  out[fread(out, 1, sizeof out - 1, response)] = '\0';
+  CHECK(run_callbacks(INIT_X_Y SHUTDOWN, &callbacks, out, sizeof out) == 0);
   CHECK(strcmp(out, "{\"op\":\"fail\",\"failure\":\"run\","
                     "\"reason\":\"on_init failed\"}\n") == 0);
-  fclose(in);
-  fclose(response);
 }
 
 int main(void) {
@@ -454,6 +478,7 @@ int main(void) {
   test_protocol_one_writes_no_slot_index();
   test_arena_inputs_that_do_not_hold_their_message_fail();
   test_an_arena_file_shorter_than_its_slots_fails_init();
+  test_publish_on_an_input_arena_fails_the_step();
   test_init_failure_keeps_its_class_and_reason();
   test_init_failure_without_a_class_is_a_run_failure();
   if (failures != 0) {

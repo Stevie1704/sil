@@ -442,6 +442,7 @@ typedef struct arena {
   size_t stride;       /* sizeof(sil_arena) + capacity, never the Schema size */
   uint64_t seq;        /* the last `seq` this side wrote, across all slots */
   uint64_t next_slot;  /* the next free output slot of the current Step */
+  bool input;          /* the kernel writes the slots; the child only reads */
 } arena;
 
 /* Map `path` as `slots` slots of `capacity` payload bytes. On failure,
@@ -482,7 +483,7 @@ static int arena_map(arena *a, const char *channel, const char *path,
     return -1;
   }
   memcpy(name, channel, name_size);
-  *a = (arena){name, map, size, capacity, slots, stride, 0, 0};
+  *a = (arena){name, map, size, capacity, slots, stride, 0, 0, false};
   return 0;
 }
 
@@ -613,10 +614,13 @@ static outcome handle_init(sil_step_client *client, const json *request,
                               "shm_path, shm_capacity and shm_slots",
                               item->key);
       }
+      arena *a = &client->arenas[client->arena_count];
       if (reason[0] == '\0' &&
-          arena_map(&client->arenas[client->arena_count], item->key, path,
-                    capacity, slots, reason, sizeof reason) == 0)
+          arena_map(a, item->key, path, capacity, slots, reason,
+                    sizeof reason) == 0) {
+        a->input = strcmp(direction, "in") == 0;
         ++client->arena_count;
+      }
     }
     declared[i] = (sil_step_channel){
         item->key, schema,
@@ -847,11 +851,17 @@ int sil_step_publish(sil_step_client *client, const char *channel,
   if (client == NULL || !client->in_step || channel == NULL ||
       (data == NULL && size != 0))
     return -1;
+  arena *a = find_arena(client, channel);
+  if (a != NULL && a->input) {
+    char reason[256];
+    snprintf(reason, sizeof reason, "channel '%s' is an input", channel);
+    sil_step_fail(client, SIL_STEP_FAIL_RUN, reason);
+    return -1;
+  }
   buffer *b = &client->outputs;
   size_t before = b->len;
   bool failed = (client->output_count && buffer_puts(b, ",")) ||
                 buffer_puts(b, "{\"ch\":") || buffer_json_string(b, channel);
-  arena *a = find_arena(client, channel);
   if (!failed && a != NULL && a->next_slot < a->slots) {
     failed = publish_to_arena(client, a, data, size) != 0;
   } else {
