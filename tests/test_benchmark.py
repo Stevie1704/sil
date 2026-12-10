@@ -663,7 +663,7 @@ def fresh_state_manifest(directory: Path) -> Path:
 
 class TestRealRuns:
     def test_every_run_starts_fresh_and_records_what_one_run_records(
-        self, native_path, tmp_path
+        self, native_path, tmp_path  # noqa: F811
     ):
         project = tmp_path / "my project"
         project.mkdir()
@@ -696,7 +696,7 @@ class TestRealRuns:
                 "run.mcap.provenance.json", "stderr.log", "stdout.log"]
 
     def test_no_recording_leaves_every_artifact_but_the_recording(
-        self, native_path, tmp_path
+        self, native_path, tmp_path  # noqa: F811
     ):
         fresh_state_manifest(tmp_path)
 
@@ -723,7 +723,7 @@ class TestRealRuns:
                 "no_recording"
 
     def test_a_signal_stops_the_campaign_and_launches_no_later_run(
-        self, native_path, tmp_path
+        self, native_path, tmp_path  # noqa: F811
     ):
         regions = tmp_path / "regions"
         regions.mkdir()

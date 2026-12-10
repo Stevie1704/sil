@@ -34,8 +34,6 @@ from pathlib import Path
 import pytest
 from conftest import ROOT
 from sil.fmi import CoSimulation, FmuParticipant
-from sil.csv_recording import convert
-from sil.fmi.authoring import author
 from sil.fmi.coupling import AuthoringError, couple
 from sil.fmi.description import Variable
 from sil.fmi.inspection import inspect

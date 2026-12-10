@@ -44,7 +44,7 @@ from can_fixture import (
     TX_DATA,
     node_fmu,
 )
-from conftest import COMPAT_ROUTE_CAPACITY, ROOT
+from conftest import ROOT
 from sil.fmi import CoSimulation, FmuParticipant, library_suffix, platform_directory
 from sil.manifest import Manifest, SubscriberRoute
 from sil.participant import Input, ManifestError, ParticipantFailure

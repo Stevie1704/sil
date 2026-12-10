@@ -254,7 +254,8 @@ def test_unknown_and_different_benchmark_identity_is_visible_not_silently_joined
     before["host"]["architecture"] = "different-host"
     before["identity"]["source_revision"] = "</script><script>window.pwned=1</script>"
     a, b = tmp_path / "a.json", tmp_path / "b.json"
-    a.write_text(json.dumps(before)); b.write_text(json.dumps(after))
+    a.write_text(json.dumps(before))
+    b.write_text(json.dumps(after))
     proc = diff(tmp_path, profile, profile, "--base-benchmark", str(a),
                 "--new-benchmark", str(b), "--html", "diff.html")
     assert proc.returncode == 0, proc.stderr
