@@ -171,3 +171,71 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/python/src
         run: .venv/bin/python tools/determinism_gate.py
+
+  # The declared Python floor and the newest Python (#439). The floor leg uses
+  # Debian bookworm's python3 (3.11.2), at the libc level that SUPPORT.md
+  # names, and installs from the dev lock. The latest leg uses the newest
+  # stable CPython that uv offers, without the lock, so an upstream release
+  # breaks this leg first and not the gating jobs. tests/test_container.py
+  # needs the Docker images of the test job and does not run here.
+  python-versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: floor
+            container: debian:bookworm
+            # The container runs as root, and root ignores the file modes
+            # that the permission tests set.
+            as: runuser -u builder --
+          - leg: latest
+            container: ''
+            as: ''
+    # An empty image runs the job on the runner itself.
+    container: ${{ matrix.container }}
+    steps:
+      - name: Install the floor build dependencies
+        if: matrix.leg == 'floor'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git \
+            cmake g++ make libssl-dev python3-venv
+
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up the floor Python environment
+        if: matrix.leg == 'floor'
+        run: |
+          uv venv --python /usr/bin/python3 .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
+          useradd --create-home builder
+          chown -R builder "$GITHUB_WORKSPACE"
+
+      - name: Set up the latest Python environment
+        if: matrix.leg == 'latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev
+          uv venv --managed-python --python 3 .venv
+          uv pip install -p .venv/bin/python -e "python/[dev]"
+
+      - name: Show the interpreter
+        run: .venv/bin/python --version
+
+      - name: Build kernel
+        run: ${{ matrix.as }} make build JOBS=4
+
+      - name: Run C++ unit tests
+        run: ${{ matrix.as }} ctest --test-dir build --output-on-failure
+
+      - name: Run tests
+        env:
+          SIL_SKIP_BUILD: '1'
+        run: >-
+          ${{ matrix.as }} .venv/bin/python -m pytest tests/ -v -rs
+          -o faulthandler_timeout=600 --ignore=tests/test_container.py

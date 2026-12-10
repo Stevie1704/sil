@@ -107,3 +107,20 @@ def test_the_gating_installs_use_the_dev_lock():
     assert constraint in ci["test"]
     # test-arm64 and test-macos install with `make venv`.
     assert "run: make venv" in ci["test-arm64"]
+
+
+def test_ci_tests_the_python_floor_and_the_newest_python():
+    job = jobs(CI.read_text())["python-versions"]
+    assert re.search(r"^    timeout-minutes: 40$", job, flags=re.MULTILINE)
+    assert re.search(r"^    runs-on: ubuntu-24.04$", job, flags=re.MULTILINE)
+    # floor: bookworm's python3 (3.11.2) at the libc level that SUPPORT.md names.
+    assert re.search(r"- leg: floor\n\s+container: debian:bookworm\n", job)
+    assert "uv venv --python /usr/bin/python3 .venv" in job
+    # latest: the newest CPython that uv offers, without the lock.
+    assert re.search(r"- leg: latest\n\s+container: ''\n", job)
+    latest = re.search(r"if: matrix.leg == 'latest'\n(.*?)\n\n", job, flags=re.DOTALL)
+    assert latest and "uv venv --managed-python --python 3 .venv" in latest.group(1)
+    assert DEV_LOCK not in latest.group(1)
+    assert "make build" in job and "ctest --test-dir build" in job
+    assert re.search(r"pytest tests/ .*--ignore=tests/test_container.py", job,
+                     flags=re.DOTALL)
