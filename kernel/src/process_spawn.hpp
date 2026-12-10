@@ -33,9 +33,10 @@ struct SpawnedChild {
   int stdout_fd = -1;
   int stderr_fd = -1;
   // On failure: the system call that failed and its errno. The parent's
-  // calls are "pipe" and "fork"; the child's are "setpgid", "fcntl", "dup2",
-  // "chdir", "sigaction" and "exec". Every descriptor that the spawn opened is
-  // closed again, and a child that started is reaped.
+  // calls are "pipe", "fcntl" (macOS), "fork" and "poll"; the child's are
+  // "setpgid", "fcntl", "dup2", "chdir", "sigaction" and "exec". Every
+  // descriptor that the spawn opened is closed again, and a child that
+  // started is reaped.
   const char *failed_call = nullptr;
   int error = 0;
   // True when `stop_waiting` ended the wait for exec. The child was killed

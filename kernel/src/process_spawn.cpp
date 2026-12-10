@@ -59,23 +59,25 @@ struct Pipe {
 };
 
 // Opens a pipe whose two ends close on exec, so no sibling child gets them.
-// On failure, errno is the failing call's.
-bool open_pipe(Pipe &pipe_ends) {
+// Returns the call that failed, with its errno in errno, or nullptr.
+const char *open_pipe(Pipe &pipe_ends) {
   int fds[2];
 #ifdef __linux__
-  if (pipe2(fds, O_CLOEXEC) != 0) return false;
+  if (pipe2(fds, O_CLOEXEC) != 0) return "pipe";
   pipe_ends.read.reset(fds[0]);
   pipe_ends.write.reset(fds[1]);
-  return true;
+  return nullptr;
 #else
   // macOS has no pipe2. Kernel code forks only from this thread, so a fork
   // between pipe and fcntl can come only from a thread of a Native
   // participant.
-  if (pipe(fds) != 0) return false;
+  if (pipe(fds) != 0) return "pipe";
   pipe_ends.read.reset(fds[0]);
   pipe_ends.write.reset(fds[1]);
-  return fcntl(fds[0], F_SETFD, FD_CLOEXEC) == 0 &&
-         fcntl(fds[1], F_SETFD, FD_CLOEXEC) == 0;
+  if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 ||
+      fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0)
+    return "fcntl";
+  return nullptr;
 #endif
 }
 
@@ -332,7 +334,8 @@ SpawnedChild spawn_child(const ChildLaunch &launch,
   // A failed pipe or fork returns at once; each Pipe closes its own ends.
   Pipe to_child, from_child, child_errors, status;
   for (Pipe *pipe_ends : {&to_child, &from_child, &child_errors, &status})
-    if (!open_pipe(*pipe_ends)) return spawn_failure("pipe", errno);
+    if (const char *failed = open_pipe(*pipe_ends))
+      return spawn_failure(failed, errno);
 
   const ChildPlan plan{argv.data(),
                        envp.data(),

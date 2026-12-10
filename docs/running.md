@@ -307,7 +307,7 @@ line. It does not change the exit code.
 | `category` | Meaning |
 | --- | --- |
 | `manifest` | the Run was rejected before any Participant was stepped (exit `2`) |
-| `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fork`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
+| `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fcntl` on macOS, `fork`, `poll`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
 | `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, a `ready` line that is not a JSON object, a second response line for one request, or invalid base64 `data` |
 | `timeout` | a Participant missed its response deadline (`--participant-timeout-ms`), or a Process participant did not exit within that bound after `shutdown`. `signal` gives the signal with which the runner ended it |
 | `exit` | a Process participant exited or was killed by a signal before the runner shut it down, or exited non-zero or died on a signal that the runner did not send at shutdown |
