@@ -60,8 +60,25 @@ on a macOS development host):
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j "$(getconf _NPROCESSORS_ONLN)"
 ctest --test-dir build --output-on-failure
-uv venv .venv && uv pip install -p .venv/bin/python -e "python/[dev]"
+uv venv .venv && uv pip install -p .venv/bin/python --constraint python/requirements-dev.lock -e "python/[dev]"
 .venv/bin/python -m pytest tests/
+```
+
+`python/requirements-dev.lock` fixes the dev dependency versions that `make
+venv` and the gating CI jobs install. The `latest` leg of the CI
+`python-versions` job installs without it, so a new upstream release shows
+there first. After a change to the `dev` extra, or to update the versions,
+make the lock again and commit it:
+
+```sh
+uv pip compile python/pyproject.toml --extra dev --universal --python-version 3.11 -o python/requirements-dev.lock
+```
+
+Then run the lint gate, as CI does. It checks `python/src`, `tools` and
+`tests` with the `ruff` version that the `dev` extra pins:
+
+```sh
+make lint
 ```
 
 A behavior change needs a test at the run boundary. The determinism gate in

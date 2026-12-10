@@ -11,7 +11,7 @@ from typing import Any
 from sil.diagnostics_format import provenance_mode_text
 from sil.diagnostics_html_charts import bar_chart
 from sil.diagnostics_html_markup import (
-    ICONS, REASONS, Html, banner, card, code, definition_list,
+    ICONS, REASONS, Html, banner, card, definition_list,
     identity_value, join, measured, number, plain, section, table, tag,
     unavailable,
 )

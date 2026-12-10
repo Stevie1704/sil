@@ -6,26 +6,51 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  # The lint gate needs only ruff: no kernel build, no other dev dependency.
+  # The pin must match the dev extra in python/pyproject.toml
+  # (tests/test_lint_gate.py checks it).
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
 
-      - name: Set up Python environment
+      # `make lint` skips `make venv` because .venv/bin/python exists.
+      - name: Install ruff
         run: |
-          # tests/test_install_script.py creates venvs with pip, which needs
-          # ensurepip: Ubuntu ships it in python3-venv.
-          python3 -c "import ensurepip" 2>/dev/null ||
-            sudo apt-get install -y --no-install-recommends python3-venv
           uv venv .venv
-          uv pip install -p .venv/bin/python -e "python/[dev]"
+          uv pip install -p .venv/bin/python "ruff==0.14.1"
 
-      - name: Install the kernel build dependency
+      - name: Lint
+        run: make lint
+
+  # The runner labels name a fixed image: a moving `-latest` label changed the
+  # interpreter of this job with no commit here (#439). 24.04 matches the
+  # arm64 job and the lint job.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install the build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev
+          # tests/test_install_script.py creates venvs with pip, which needs
+          # ensurepip: Ubuntu ships it in python3-venv.
+          sudo apt-get install -y --no-install-recommends libssl-dev \
+            python3-venv
+
+      # The dev lock keeps this gating job on known versions (#439).
+      - name: Set up Python environment
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
 
       # A compiler warning fails CI (#438). User and release builds keep
       # warnings as warnings, so a newer compiler there cannot fail them.
@@ -45,7 +70,7 @@ jobs:
       - name: Run tests
         env:
           SIL_TEST_CHROME: google-chrome
-        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v
+        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v -o faulthandler_timeout=600
 
       # Each Manifest that the gate lists is recorded twice and must give
       # bit-identical MCAP on each push. The docstring of
@@ -81,14 +106,15 @@ jobs:
           SIL_CONTAINER_IMAGE: sil-runtime:ci
           SIL_CONTAINER_ACCEPTANCE_IMAGE: sil-acceptance:ci
           SIL_NATIVE_RUNNER: build/native/bin/sil-run
-        run: .venv/bin/python -m pytest tests/test_container.py -v
+        run: .venv/bin/python -m pytest tests/test_container.py -v -o faulthandler_timeout=600
 
   # macOS is a supported development host (#427): the Process participant
   # boundary has macOS-only code (no pipe2, F_PREALLOCATE, _NSGetEnviron).
   # This job builds the kernel and runs the C++ tests and the test suite.
   # Tests that need Linux skip, and `make test` prints each reason (-rs).
   test-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -124,6 +150,7 @@ jobs:
   # release workflow builds the arm64 archive and image on arm64 runners.
   test-arm64:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -160,6 +187,74 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/python/src
         run: .venv/bin/python tools/determinism_gate.py
 
+  # The declared Python floor and the newest Python (#439). The floor leg uses
+  # Debian bookworm's python3 (3.11.2), at the libc level that SUPPORT.md
+  # names, and installs from the dev lock. The latest leg uses the newest
+  # stable CPython that uv offers, without the lock, so an upstream release
+  # breaks this leg first and not the gating jobs. tests/test_container.py
+  # needs the Docker images of the test job and does not run here.
+  python-versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: floor
+            container: debian:bookworm
+            # The container runs as root, and root ignores the file modes
+            # that the permission tests set.
+            as: runuser -u builder --
+          - leg: latest
+            container: ''
+            as: ''
+    # An empty image runs the job on the runner itself.
+    container: ${{ matrix.container }}
+    steps:
+      - name: Install the floor build dependencies
+        if: matrix.leg == 'floor'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git \
+            cmake g++ make libssl-dev python3-venv
+
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Set up the floor Python environment
+        if: matrix.leg == 'floor'
+        run: |
+          uv venv --python /usr/bin/python3 .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
+          useradd --create-home builder
+          chown -R builder "$GITHUB_WORKSPACE"
+
+      - name: Set up the latest Python environment
+        if: matrix.leg == 'latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev
+          uv venv --managed-python --python 3 .venv
+          uv pip install -p .venv/bin/python -e "python/[dev]"
+
+      - name: Show the interpreter
+        run: .venv/bin/python --version
+
+      - name: Build kernel
+        run: ${{ matrix.as }} make build JOBS=4
+
+      - name: Run C++ unit tests
+        run: ${{ matrix.as }} ctest --test-dir build --output-on-failure
+
+      - name: Run tests
+        env:
+          SIL_SKIP_BUILD: '1'
+        run: >-
+          ${{ matrix.as }} .venv/bin/python -m pytest tests/ -v -rs
+          -o faulthandler_timeout=600 --ignore=tests/test_container.py
+
   # ASan and UBSan on the kernel, the Clock shim and the source-scope observer
   # (#438). It runs in parallel to `test` and does not gate the Docker build.
   # The pytest subset drives sil-run with Native participants, Arenas and the
@@ -191,8 +286,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends libssl-dev \
             python3-venv
 
+      # The dev lock keeps this gating job on known versions (#439).
       - name: Set up Python environment
-        run: make venv
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
 
       - name: Build the sanitized kernel
         run: |
@@ -211,7 +310,8 @@ jobs:
           SIL_SKIP_BUILD: "1"
           SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize
         run: |
-          .venv/bin/python -m pytest -v -rs -k "not ClockShim" \
+          .venv/bin/python -m pytest -v -rs -o faulthandler_timeout=600 \
+            -k "not ClockShim" \
             tests/test_determinism.py \
             tests/test_step_protocol.py \
             tests/test_region_lifetime.py \

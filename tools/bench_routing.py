@@ -29,7 +29,7 @@ import statistics
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -459,7 +459,7 @@ def render_markdown(report: dict) -> str:
         f"- publish period: {report['period_ns'] / 1e6:.0f} ms "
         f"({1e9 / report['period_ns']:.0f} Hz)",
         f"- wall-clock repeats per row: {report['repeats']} (median reported)",
-        f"- payload sizes: "
+        "- payload sizes: "
         + ", ".join(f"{name} {payload_bytes(name)} B" for name in PAYLOADS),
         "",
         "Which binary each column comes from:",

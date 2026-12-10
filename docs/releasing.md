@@ -17,8 +17,9 @@ with publishing disabled.
    readable in the repository and free of `@PLACEHOLDER@` tokens. The release
    workflow prepends the dynamic identity header from
    `docs/releases/template.md`.
-2. Open a pull request. The release workflow builds the wheel and source
-   distribution, copies the Linux native development prefix from the pinned
+2. Open a pull request. If it changes a release input (the `paths:` list of
+   `.github/workflows/release.yml`), the release workflow builds the wheel
+   and source distribution, copies the Linux native development prefix from the pinned
    bookworm Docker build stage, archives it, and builds the runtime image
    with the same toolchain. The clean-environment smoke runs on Ubuntu and
    in `debian:bookworm-slim`. The bookworm smoke uses `--check-symbols`
@@ -35,6 +36,13 @@ with publishing disabled.
    git tag -a v<VERSION> -m "SiL <VERSION>" <commit>
    git push origin v<VERSION>
    ```
+
+   Tag a commit on `main`. Before the approval, the `verify` job refuses the
+   tag if its commit is not an ancestor of `main`, or if the `test` and
+   `test-arm64` jobs of `ci` did not succeed on it. A merge commit starts
+   `ci` and the tag run together, so `verify` waits up to 30 minutes for
+   `ci`; it fails if `ci` is still running then. Rerun the release after
+   `ci` passes.
 
    Configure the `release` GitHub environment with required maintainer review.
    The publish job has only `contents: write` and `packages: write`; it checks

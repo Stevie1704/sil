@@ -28,9 +28,11 @@ help: ## Show this help
 # Environment ------------------------------------------------------------------
 .PHONY: venv
 venv: $(PYTHON) ## Create the venv and install the Python package (with dev deps)
+# The dev lock fixes the versions that the gating CI jobs test with. See
+# CONTRIBUTING.md for the command that updates it.
 $(PYTHON):
 	uv venv .venv
-	uv pip install -p $(PYTHON) -e "python/[dev]"
+	uv pip install -p $(PYTHON) --constraint python/requirements-dev.lock -e "python/[dev]"
 
 # Build ------------------------------------------------------------------------
 $(BUILD_DIR)/CMakeCache.txt:
@@ -49,7 +51,11 @@ build: configure ## Build the kernel (sil-run)
 .PHONY: test
 test: venv build ## Run the full pytest suite (incl. determinism exit criterion)
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
-	SIL_SKIP_BUILD=1 $(PYTHON) -m pytest tests/ -v -rs
+	SIL_SKIP_BUILD=1 $(PYTHON) -m pytest tests/ -v -rs -o faulthandler_timeout=600
+
+.PHONY: lint
+lint: venv ## Check the Python sources, tools and tests with ruff
+	$(PYTHON) -m ruff check python/src tools tests
 
 .PHONY: test-fast
 test-fast: venv ## Run tests, letting pytest build the kernel on demand

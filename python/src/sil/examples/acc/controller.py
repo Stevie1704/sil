@@ -20,10 +20,7 @@ what a real vECU costs rather than what an ideal one costs.
 
 from sil.participant import StepParticipant, run
 
-from sil.examples.acc.dynamics import (
-    GAP_GAIN_PER_S2, MAX_ACCEL_MPS2, MIN_ACCEL_MPS2,
-    RELATIVE_SPEED_GAIN_PER_S, STANDSTILL_GAP_M, TIME_HEADWAY_S, command_for,
-)
+from sil.examples.acc.dynamics import command_for
 
 class Controller(StepParticipant):
     def on_step(self, t, dt, inputs):

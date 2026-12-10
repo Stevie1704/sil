@@ -14,7 +14,8 @@ Source = "https://github.com/Stevie1704/sil"
 [project.optional-dependencies]
 # The Foxglove qualification tests (tests/test_visualization_foxglove.py) need
 # the pinned SDK and a WebSocket client.
-dev = ["pytest>=8", "pyelftools>=0.31", "foxglove-sdk==0.30.3", "websockets>=13"]
+dev = ["pytest>=8", "pyelftools>=0.31", "foxglove-sdk==0.30.3", "websockets>=13",
+       "ruff==0.14.1"]
 # sil schema import reads DWARF with pyelftools (public domain / Unlicense).
 dwarf = ["pyelftools>=0.31"]
 # sil playback serve --adapter foxglove (MIT). The adapter is qualified against

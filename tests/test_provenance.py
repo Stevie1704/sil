@@ -8,7 +8,7 @@ from pathlib import Path
 
 from conftest import BUILD_DIR, ROOT
 from test_fmi import fmu_manifest
-from toys import add_producer, add_thrower, toy_manifest
+from toys import add_thrower, toy_manifest
 
 
 # A Process participant that completes the Step protocol and exits. Several

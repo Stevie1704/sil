@@ -118,8 +118,10 @@ either class. A built runner has no OpenSSL runtime dependency
 ([decision](docs/adr/0006-sha256-backend-static-openssl.md)).
 
 Continuous integration runs the test suite and the determinism gate on both
-classes, with one interpreter. A test that needs an x86-64 artifact skips on
-Linux arm64 and names its reason. An older supported Python is declared, not
+classes. A test that needs an x86-64 artifact skips on Linux arm64 and names
+its reason. On Linux x86-64, continuous integration also runs the test suite on
+the declared Python floor, with Debian bookworm's Python 3.11.2, and on the
+newest stable CPython. Python versions between the two are declared, not
 exercised. The proof workflows run on Linux x86-64 only. The release workflow builds
 and smoke-tests the native archive of each class on a runner of that class.
 
