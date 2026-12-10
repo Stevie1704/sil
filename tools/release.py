@@ -149,6 +149,7 @@ PACKAGED_EXAMPLES = {
     "compare": "comparison contract and reference trajectory",
     "adas-reference": "Native and Process adapters, maneuvers and FMU sources",
     "managed-platform": "one Run with external provenance and an execution record",
+    "step-client": "a C Process participant on the Step client",
 }
 # Include source inputs only; local builds and Python caches are not examples.
 EXAMPLE_SUFFIXES = {".py", ".c", ".h", ".csv", ".json", ".xml", ".sh", ".txt"}

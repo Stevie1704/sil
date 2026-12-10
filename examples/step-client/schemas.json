@@ -1,0 +1,8 @@
+{
+  "heartbeat.Beat": {
+    "fields": [
+      {"name": "seq", "type": "u64"},
+      {"name": "t_ns", "type": "u64"}
+    ]
+  }
+}
