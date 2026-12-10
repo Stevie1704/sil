@@ -346,13 +346,25 @@ jobs:
 
       # SIL_BUILD_DIR is absolute: Manifests name libraries by that path, and
       # sil-run resolves them from each Participant's working directory.
+      # Four source-scope tests check what this build changes, so they run
+      # only in the test job:
+      # - finalization_is_one_store disassembles the observer and finds the
+      #   sanitizer calls in it.
+      # - unloads_the_library_before_it_exits sees the link map destroyed at
+      #   dlclose, which -z nodelete prevents.
+      # - dormant_outside_a_scopes_capture loads the observer into Python,
+      #   and cannot_activate_is_unavailable[clock] preloads an uninstrumented
+      #   library into the runner: ASan must come first in the library list.
       - name: Run the sanitizer test subset
         env:
           SIL_SKIP_BUILD: "1"
           SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize
         run: |
           .venv/bin/python -m pytest -v -rs -o faulthandler_timeout=600 \
-            -k "not ClockShim" \
+            -k "not ClockShim and not finalization_is_one_store \
+              and not unloads_the_library_before_it_exits \
+              and not dormant_outside_a_scopes_capture \
+              and not (cannot_activate_is_unavailable and clock)" \
             tests/test_determinism.py \
             tests/test_step_protocol.py \
             tests/test_protocol_limits.py \
