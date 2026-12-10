@@ -4,12 +4,15 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -192,6 +195,86 @@ void test_a_pipe_failure_closes_every_earlier_pipe() {
         "a failed spawn left a descriptor open");
 }
 
+// A new empty directory for one test.
+std::string temporary_directory() {
+  const char *tmp = getenv("TMPDIR");
+  std::string path = std::string(tmp && *tmp ? tmp : "/tmp") +
+                     "/sil_spawn_test_XXXXXX";
+  check(mkdtemp(path.data()) != nullptr, "mkdtemp failed");
+  return path;
+}
+
+void write_file(const std::string &path, const std::string &text,
+                mode_t mode) {
+  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
+  check(fd >= 0, "cannot create " + path);
+  check(write(fd, text.data(), text.size()) == ssize_t(text.size()),
+        "cannot write " + path);
+  close(fd);
+  check(chmod(path.c_str(), mode) == 0, "cannot chmod " + path);
+}
+
+// The PATH search of execvp, with the PATH of the prepared environment.
+void test_a_bare_name_is_found_in_the_prepared_path() {
+  const std::string empty = temporary_directory();
+  const std::string bin = temporary_directory();
+  // No interpreter line: exec fails with ENOEXEC, and the command runs
+  // under /bin/sh, as with execvp.
+  write_file(bin + "/sil-spawn-script", "echo \"script $1\"\n", 0755);
+  ChildLaunch launch{{"sil-spawn-script", "argument"},
+                     sil::environment_with({"PATH=" + empty + ":" + bin}),
+                     "/"};
+  const Finished script = finish(sil::spawn_child(launch), "");
+  check(WIFEXITED(script.status) && WEXITSTATUS(script.status) == 0,
+        "the script failed: " + script.err);
+  check(script.out == "script argument\n",
+        "the script did not run under sh: " + script.out);
+}
+
+void test_a_path_search_that_finds_only_a_denied_file_reports_eacces() {
+  const std::string denied = temporary_directory();
+  const std::string empty = temporary_directory();
+  write_file(denied + "/sil-spawn-denied", "echo no\n", 0644);
+  ChildLaunch launch{{"sil-spawn-denied"},
+                     sil::environment_with({"PATH=" + denied + ":" + empty}),
+                     "/"};
+  check_child_failure(sil::spawn_child(launch), "exec", EACCES);
+}
+
+void test_a_name_that_is_in_no_path_entry_reports_enoent() {
+  const std::string empty = temporary_directory();
+  ChildLaunch launch{{"sil-spawn-missing"},
+                     sil::environment_with({"PATH=" + empty}), "/"};
+  check_child_failure(sil::spawn_child(launch), "exec", ENOENT);
+}
+
+// Set while a test needs a child that stops right after fork, before exec,
+// as a child does that a debugger or a job-control signal stops there.
+volatile sig_atomic_t stop_after_fork = 0;
+
+void stop_the_forked_child() {
+  if (stop_after_fork) raise(SIGSTOP);
+}
+
+void test_the_wait_for_exec_ends_when_the_caller_stops_it() {
+  check(pthread_atfork(nullptr, nullptr, stop_the_forked_child) == 0,
+        "pthread_atfork failed");
+  int polls = 0;
+  const auto started = std::chrono::steady_clock::now();
+  stop_after_fork = 1;
+  const SpawnedChild child =
+      sil::spawn_child(probe_launch(), [&] { return ++polls > 5; });
+  stop_after_fork = 0;
+  const auto waited = std::chrono::steady_clock::now() - started;
+
+  check(child.pid == -1, "spawn succeeded with a child that never execs");
+  check(child.stopped, "the spawn does not say that the caller stopped it");
+  check(polls > 5, "the spawn did not ask the caller while it waited");
+  check(waited < std::chrono::seconds(5), "the stopped wait took too long");
+  check(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD,
+        "the stopped child is not reaped");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -220,6 +303,11 @@ int main(int argc, char **argv) {
     test_a_command_that_cannot_be_executed_reports_exec_and_errno();
     test_a_missing_working_directory_reports_chdir_and_errno();
     test_a_pipe_failure_closes_every_earlier_pipe();
+    test_a_bare_name_is_found_in_the_prepared_path();
+    test_a_path_search_that_finds_only_a_denied_file_reports_eacces();
+    test_a_name_that_is_in_no_path_entry_reports_enoent();
+    // Last: the fork handler that it installs stays installed.
+    test_the_wait_for_exec_ends_when_the_caller_stops_it();
   } catch (const std::exception &e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

@@ -166,6 +166,46 @@ void test_an_unreservable_size_names_the_system_error() {
         "the error does not name the file: " + error);
 }
 
+// The macOS fallback for a file system without F_PREALLOCATE. No local file
+// system gives ENOTSUP there, so the test calls the fallback directly.
+int temporary_file(std::string &path) {
+  char tpl[] = "/tmp/sil_region_zeros_XXXXXX";
+  const int fd = mkstemp(tpl);
+  check(fd >= 0, "could not make a file");
+  path = tpl;
+  return fd;
+}
+
+void test_writing_zeros_reserves_every_block() {
+  std::string path;
+  const int fd = temporary_file(path);
+  const size_t size = (1 << 20) + 100;
+  const int error = sil::reserve_by_writing_zeros(fd, size);
+  struct stat st {};
+  fstat(fd, &st);
+  close(fd);
+  unlink(path.c_str());
+  check(error == 0, std::string("writing zeros failed: ") +
+                        std::strerror(error));
+  check(st.st_size == off_t(size), "the file does not have the size");
+  check(off_t(st.st_blocks) * 512 >= off_t(size),
+        "the file is sparse after writing zeros");
+}
+
+void test_writing_zeros_answers_the_system_error() {
+  std::string path;
+  const int fd = temporary_file(path);
+  int error = 0;
+  {
+    FileSizeLimit limit(4096);
+    error = sil::reserve_by_writing_zeros(fd, 1 << 20);
+  }
+  close(fd);
+  unlink(path.c_str());
+  check(error == EFBIG, std::string("expected EFBIG, got ") +
+                            std::strerror(error));
+}
+
 void test_an_unmappable_size_reports_a_reason() {
   std::string error;
   create_failing(SIZE_MAX / 2, error);
@@ -184,6 +224,8 @@ int main() {
     test_a_read_only_temp_directory_names_the_system_error();
     test_an_unreservable_size_names_the_system_error();
     test_an_unmappable_size_reports_a_reason();
+    test_writing_zeros_reserves_every_block();
+    test_writing_zeros_answers_the_system_error();
   } catch (const std::exception &e) {
     std::cerr << "mapped region test failed: " << e.what() << '\n';
     return 1;

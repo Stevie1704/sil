@@ -2,6 +2,7 @@
 
 import json
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -555,6 +556,27 @@ class TestResponseFraming:
         assert _failure_report(proc)["category"] == "protocol"
 
 
+    def test_long_extra_data_is_a_protocol_failure_not_a_line_limit(
+        self, sil_run, tmp_path
+    ):
+        # The extra bytes follow a valid line in the same read and are longer
+        # than the line limit. They are extra data, not a too long line.
+        out = tmp_path / "out.mcap"
+        proc = subprocess.run(
+            [str(sil_run), str(self.manifest(tmp_path, "junk", 20_000_000, 300)),
+             "--max-protocol-line-bytes", "200", "-o", str(out)],
+            capture_output=True, text=True, cwd=tmp_path,
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        report = json.loads(Path(f"{out}.failure.json").read_text())
+        assert report["category"] == "protocol"
+        assert report["message"] == (
+            "participant 'chatty': extra data after the step_done response "
+            "of Step 2 at virtual time 20000000 ns"
+        )
+
+
 class TestInlineBase64:
     """Inline payloads are RFC 4648 base64 with optional padding."""
 
@@ -605,3 +627,23 @@ class TestInlineBase64:
             report["message"]
         )
         assert "during Step 0 at virtual time 0 ns" in report["message"]
+
+    def test_malformed_base64_over_the_inline_budget_is_a_protocol_failure(
+        self, sil_run, tmp_path
+    ):
+        # The length and the end are valid, and the decoded size is above the
+        # budget, but a '=' is inside the data. Malformed base64 is a
+        # protocol failure, whatever its size.
+        out = tmp_path / "out.mcap"
+        proc = subprocess.run(
+            [str(sil_run), str(self.manifest(tmp_path, "QQ=QQUFBQUFBQUFB", 1)),
+             "--max-step-inline-payload-bytes", "8", "-o", str(out)],
+            capture_output=True, text=True, cwd=tmp_path,
+        )
+
+        assert proc.returncode == 1, proc.stderr
+        report = json.loads(Path(f"{out}.failure.json").read_text())
+        assert report["category"] == "protocol"
+        assert "participant 'encoder' channel 'bytes': invalid base64" in (
+            report["message"]
+        )

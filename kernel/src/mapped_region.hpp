@@ -32,7 +32,8 @@ class MappedRegion {
 
   // Creates "<TMPDIR or /tmp>/<prefix>XXXXXX", sizes it to `size` bytes with
   // its blocks reserved (posix_fallocate on Linux, F_PREALLOCATE and ftruncate
-  // on macOS), and maps it MAP_SHARED read/write. The contents are zero. On
+  // on macOS, or writes of zeros where F_PREALLOCATE is not supported), and
+  // maps it MAP_SHARED read/write. The contents are zero. On
   // failure returns an empty region, leaves no file behind, and sets `error`
   // to "<call> failed for '<file>': <system error>", for example
   // "posix_fallocate failed for '/tmp/sil_arena_Ab12Cd': No space left on
@@ -55,5 +56,10 @@ class MappedRegion {
   void *base_ = nullptr;
   size_t size_ = 0;
 };
+
+// Gives the file `size` bytes with their blocks reserved by writes of zeros.
+// Answers 0 or the errno of the failed write. MappedRegion::create uses it on
+// a macOS file system without F_PREALLOCATE; it is public for its test.
+int reserve_by_writing_zeros(int fd, size_t size);
 
 }  // namespace sil

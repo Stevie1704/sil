@@ -144,6 +144,16 @@ Run failure (exit
 1) naming the participant and initialization phase. Without the option, the
 wait remains unlimited for compatibility.
 
+Before `init`, the kernel waits for the child to start its program (`exec`).
+A child can stop before `exec`, for example on a job-control signal. The
+same `N`-millisecond bound applies to this wait. When it expires, the kernel
+kills the child, and the Run fails with category `timeout` and the message
+`participant 'x': timeout waiting for exec during initialization`. A
+termination signal to the runner ends this wait with category `interrupted`.
+Without the option, only a termination signal ends it. Compatibility: before,
+the kernel waited for `exec` without a limit and did not see a termination
+signal during this wait.
+
 The child echoes the highest offered protocol it supports. An absent
 `ready.protocol` means 1. If a child answers 1 (or omits the field) to an offer
 of 2, the kernel uses only slot zero and applies the established inline fallback
@@ -188,7 +198,9 @@ The child writes exactly one line for each `init` and each `step` request, and
 no line for `shutdown`. The kernel checks this rule at two points:
 
 - When it reads a response line, the kernel checks that no byte follows that
-  line in the same read.
+  line in the same read. The line limit (`--max-protocol-line-bytes`) applies
+  only to the response line. Extra data of any length is a `protocol`
+  failure, not a `guard` failure.
 - Before it writes the next request (`step` or `shutdown`), the kernel checks
   without a wait that stdout has no data.
 
@@ -222,12 +234,23 @@ participant, the Channel and the Step:
 `QUFB`, `QUE=`, `QUE`, `QQ==` and `QQ` are valid. `QUFB=junk`, `QQ=Q`, `Q===`
 and `QUFBQ` are not.
 
+The kernel checks this form before it applies the inline byte budget
+(`--max-step-inline-payload-bytes`). Thus malformed base64 is a `protocol`
+failure that names the Channel, also when its decoded size is above the
+budget.
+
 Compatibility: these two rules (framing and base64) apply from the release
 after v0.4.0 on. Earlier kernels read a second line as the answer to the next
 request, and stopped base64 decoding at the first `=`. A conforming participant
 writes one line per request and standard base64, so it is not affected. The
 kernel's own `data` encoding does not change, and the Recording of a valid Run
 does not change.
+
+Compatibility (PR #455 review): extra data after a response line in the same
+read that was longer than the line limit was a `guard` failure. Now it is a
+`protocol` failure that names the Step. Base64 data with a `=` inside it and
+a decoded size above the inline byte budget was a `guard` failure. Now it is
+a `protocol` failure that names the Channel.
 
 The same `--participant-timeout-ms N` deadline starts anew before the kernel
 writes every `step` request. It covers the write of the request and the
@@ -333,14 +356,27 @@ kernel sends SIGTERM to the child, then SIGKILL if the child does not exit.
 That Run fails with category `timeout`. The failure report names the
 participant, its last Step, and the signal that ended it. A child that exits
 nonzero, or dies on a signal that the kernel did not send, stays category
-`exit`.
+`exit`. The kernel reads stdout one time for each `poll` that shows data, so a
+child that writes and keeps stdout open cannot stop the wait. A failed `poll`,
+or a failed `read` of stdout, ends the wait at once. The kernel then ends the
+child as for an expired bound, and the Run fails with category `run`. The
+message names the call and its system error, for example `participant 'x':
+read stdout failed during shutdown after Step 9 at virtual time 9 ns: Bad
+file descriptor`.
 
 Compatibility (#428): before, the kernel closed stdout at once and gave the
 child about 2 s, then sent SIGTERM, and reported that signal as category
-`exit`. A conforming participant that exits within 2 s behaves as before. A
-slower participant that failed before now passes. Without
+`exit`. Without `--participant-timeout-ms`, or with a bound of 2 s or more,
+a conforming participant that exits within 2 s behaves as before. With a
+bound of less than 2 s, the bound applies, not the old grace: a participant
+that exits within about 2 s after `shutdown` but after the bound passed
+before, and now fails with category `timeout`. Give a bound that is longer
+than the shutdown time of each participant. A slower participant that failed
+before now passes. Without
 `--participant-timeout-ms`, a participant that never exits now hangs the Run,
-as a hung Step does, instead of failing after about 3 s.
+as a hung Step does, instead of failing after about 3 s. A failed `poll` or
+`read` during the wait was tried again or ignored; now it fails the Run with
+category `run`.
 
 On a failure path, for example after a missed Step deadline or an unexpected
 exit, the Run already failed: the child gets a short fixed grace, then
@@ -407,12 +443,15 @@ Arena creation or mapping failure is a Manifest/environment error and
 exits with status 2 before the participant starts. The kernel reserves the
 blocks of each Arena and of the clock region when it creates the file
 (`posix_fallocate` on Linux, `fcntl(F_PREALLOCATE)` and `ftruncate` on macOS).
-A temp file system without room for an Arena therefore fails at startup, and
+A macOS file system that does not support `F_PREALLOCATE` gets the blocks by
+writes of zeros (`pwrite`). A temp file system without room for an Arena therefore fails at startup, and
 the diagnostic names the failed call, the file and the system error, for
 example `posix_fallocate failed for '/tmp/sil_arena_Ab12Cd': No space left on
 device`. A clock region that cannot be created is a Run failure (exit 1) with
 the same detail. Before #432 the file was sparse: on Linux a full file system
-ended the runner with `SIGBUS` at the first write, with no diagnostic. The file
+ended the runner with `SIGBUS` at the first write, with no diagnostic. On a
+macOS file system without `F_PREALLOCATE`, the file stayed sparse until this
+review fix (PR #455). The file
 contents stay zero and the layout does not change, so the change is compatible
 for a conforming child. A stale `shm_seq`, an arena
 length beyond capacity, or a payload beyond capacity is a runtime failure and

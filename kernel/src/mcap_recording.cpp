@@ -69,7 +69,7 @@ class RecordingFileOutput final : public mcap::IWritable {
     size_ += size;  // The MCAP offsets need the size the format expects.
     if (failed() || !file_) return;
     if (std::fwrite(data, 1, size, file_) != size) {
-      fail("cannot write");
+      fail("cannot write", errno);
       return;
     }
     update_digest(data, size);
@@ -77,14 +77,15 @@ class RecordingFileOutput final : public mcap::IWritable {
 
   void flush() override {
     if (!file_ || failed()) return;
-    if (std::fflush(file_) != 0) fail("cannot write");
+    if (std::fflush(file_) != 0) fail("cannot write", errno);
   }
 
   void end() override {
     if (!file_) return;
     const bool closed = std::fclose(file_) == 0;
+    const int error = errno;
     file_ = nullptr;
-    if (!closed && !failed()) fail("cannot close");
+    if (!closed && !failed()) fail("cannot close", error);
   }
 
   uint64_t size() const override { return size_; }
@@ -119,8 +120,10 @@ class RecordingFileOutput final : public mcap::IWritable {
     }
   }
 
-  void fail(const char *action) {
-    failure_ = std::string(action) + " '" + path_ + "': " + std::strerror(errno);
+  // `error` is the errno of the failed call, read before anything else can
+  // change errno: building the message allocates.
+  void fail(const char *action, int error) {
+    failure_ = std::string(action) + " '" + path_ + "': " + std::strerror(error);
   }
 
   std::string path_;

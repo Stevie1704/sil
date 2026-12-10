@@ -307,7 +307,7 @@ line. It does not change the exit code.
 | `category` | Meaning |
 | --- | --- |
 | `manifest` | the Run was rejected before any Participant was stepped (exit `2`) |
-| `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fork`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
+| `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fcntl` on macOS, `fork`, `poll`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
 | `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, a `ready` line that is not a JSON object, a second response line for one request, or invalid base64 `data` |
 | `timeout` | a Participant missed its response deadline (`--participant-timeout-ms`), or a Process participant did not exit within that bound after `shutdown`. `signal` gives the signal with which the runner ended it |
 | `exit` | a Process participant exited or was killed by a signal before the runner shut it down, or exited non-zero or died on a signal that the runner did not send at shutdown |
@@ -323,6 +323,11 @@ Compatibility notes:
   error.
 - #432: a failed `read` on the pipes of a Process participant was reported as
   `exit`, although the child could still run. Now it is a `run` failure.
+- A failed `poll`, or a failed `read` of stdout, while the runner waits for a
+  Process participant to exit after `shutdown` was tried again or ignored.
+  Now it is a `run` failure, for example `participant 'controller': read
+  stdout failed during shutdown after Step 0 at virtual time 0 ns: Bad file
+  descriptor`.
 
 The runner reads the stderr of each Process participant through a pipe. It
 writes what it reads to its own stderr unchanged, and keeps only the tail for
@@ -349,7 +354,10 @@ expires fails the Run with category `timeout`. Without the option, the runner
 waits until the participant exits.
 
 Compatibility (#428): before, the runner gave about 2 s and then reported the
-signal that it sent as category `exit`. [The Step protocol](step-protocol.md)
+signal that it sent as category `exit`. A configured bound of less than 2 s
+now also applies after `shutdown`. A participant that needs more time than
+that bound to exit, but less than about 2 s, passed before and now fails with
+category `timeout`. [The Step protocol](step-protocol.md)
 gives the full compatibility note.
 
 To hold a debugger stop in one Process participant without a deadline failure,
@@ -478,6 +486,16 @@ argument with a `/` that names a file in the Manifest directory, such as
 `./data.csv`, is replaced by the absolute path of that file, and the side-car
 records that path. A bare word, such as `data.csv`, reaches the participant
 unchanged.
+
+The runner starts the file with `execve`. When the first word is still a bare
+name at that time, for example the program of a `sil-run-diagnostics` launch
+wrapper, the runner searches the `PATH` of the child's environment before it
+starts the child. The rules are the rules of `execvp`: each `PATH` entry in
+order, an empty entry for the working directory, and the system default path
+when `PATH` is not set. A file that the system cannot execute directly
+(`ENOEXEC`) runs under `/bin/sh`. Compatibility (#430): the child called
+`execvp` before. The search and the started file do not change. Only the
+search now occurs before `fork`, because `execvp` is not async-signal-safe.
 
 In `full` mode, `sil-run` digests each distinct input file once for each Run.
 Participants that name the same file, directly or through a symbolic link, share
@@ -946,11 +964,17 @@ time.
 Opt a process participant in per participant via the manifest `shim` flag, and
 set the run's realtime `epoch_ns` (calendar time, ns since 1970) that
 realtime-class reads are offset from. `epoch_ns + duration_ns` must not exceed
-2^64 − 1; otherwise the realtime clock would wrap to 1970 inside the run.
-`sil-run` and `sil manifest validate` reject such a Manifest as a Manifest
-error (exit 2) that names both keys. Compatibility (#434): this check
-rejects only Manifests whose realtime clock already ran backwards. Every
-other Manifest, with or without `epoch_ns`, is unchanged, and so is its hash:
+2^64 − 1, so that the end instant of the Run fits in the 64-bit realtime
+clock. `sil-run` and `sil manifest validate` reject a Manifest whose end
+instant does not fit as a Manifest error (exit 2) that names both keys.
+Compatibility (#434): each Step time is less than `duration_ns`, so the clock
+wraps to 1970 only when `epoch_ns` plus the time of a Step is 2^64 or more.
+Thus the check also rejects some Manifests that ran without a wrap before:
+those where `epoch_ns + duration_ns` is 2^64 or more, but `epoch_ns` plus the
+time of the last Step is less than 2^64. For example, at the first rejected
+value, `epoch_ns + duration_ns` = 2^64, every Step time still fits. Every
+Manifest whose end instant fits, with or without `epoch_ns`, is unchanged, and
+so is its hash:
 
 ```python
 m = Manifest(duration_ns=30_000_000, epoch_ns=1_700_000_000_000_000_000)

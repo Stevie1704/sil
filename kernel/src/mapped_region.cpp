@@ -4,6 +4,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -30,11 +31,14 @@ int reserve(int fd, size_t size, const char *&call) {
   // memory. F_PREALLOCATE gives ENOSPC instead, before the Run starts. macOS
   // has no posix_fallocate. F_PREALLOCATE reserves the blocks past the end of
   // the file; ftruncate then makes them part of the file. A file system
-  // without F_PREALLOCATE keeps the sparse file, as before.
+  // without F_PREALLOCATE gets the blocks by writes of zeros instead.
   call = "fcntl(F_PREALLOCATE)";
   fstore_t store{F_ALLOCATEALL, F_PEOFPOSMODE, 0, off_t(size), 0};
-  if (size > 0 && fcntl(fd, F_PREALLOCATE, &store) == -1 && errno != ENOTSUP)
-    return errno;
+  if (size > 0 && fcntl(fd, F_PREALLOCATE, &store) == -1) {
+    if (errno != ENOTSUP) return errno;
+    call = "pwrite";
+    if (const int error = reserve_by_writing_zeros(fd, size)) return error;
+  }
   call = "ftruncate";
   return ftruncate(fd, off_t(size)) == 0 ? 0 : errno;
 #else
@@ -46,6 +50,19 @@ int reserve(int fd, size_t size, const char *&call) {
 }
 
 }  // namespace
+
+int reserve_by_writing_zeros(int fd, size_t size) {
+  static const char kZeros[64 * 1024] = {};
+  size_t written = 0;
+  while (written < size) {
+    const size_t chunk = std::min(sizeof kZeros, size - written);
+    const ssize_t n = pwrite(fd, kZeros, chunk, off_t(written));
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) return errno;
+    written += size_t(n);
+  }
+  return 0;
+}
 
 MappedRegion::~MappedRegion() { release(); }
 

@@ -9,6 +9,9 @@ to the Step's virtual time, unless the mode says otherwise.
   extra <at_ns> <delay_ms> at the first Step at or after `at_ns`, write a copy
                            of the step_done line `delay_ms` after it; 0 writes
                            both lines in one write
+  junk <at_ns> <count>     at the first Step at or after `at_ns`, write
+                           `count` bytes without a newline after the
+                           step_done line, in the same write
   slow <delay_ms>          sleep `delay_ms` in every Step, so the kernel waits
   data <base64>            publish the given `data` string on each output
 """
@@ -65,6 +68,9 @@ def main(argv: list[str]) -> None:
             if mode == "extra" and not extra_sent and t >= int(argv[1]):
                 extra_sent = True
                 write_lines([done, done], int(argv[2]))
+            elif mode == "junk" and not extra_sent and t >= int(argv[1]):
+                extra_sent = True
+                os.write(1, (done + "\n" + "x" * int(argv[2])).encode())
             else:
                 write_lines([done], 0)
         elif op == "shutdown":

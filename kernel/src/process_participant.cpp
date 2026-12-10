@@ -94,8 +94,8 @@ struct InvalidBase64 : std::runtime_error {
 };
 
 // The characters before the padding. This checks the length and the padding
-// only: a character outside the alphabet, including a '=' before the end,
-// is rejected by b64_decode.
+// only: b64_decoded_size and b64_decode reject a character outside the
+// alphabet, including a '=' before the end.
 size_t b64_data_chars(const std::string &in) {
   size_t padding = 0;
   while (padding < 3 && padding < in.size() &&
@@ -110,14 +110,23 @@ size_t b64_data_chars(const std::string &in) {
   return chars;
 }
 
+std::string non_alphabet_character(size_t index) {
+  return "character " + std::to_string(index) +
+         " is not in the base64 alphabet";
+}
+
 // What b64_decode would produce, without decoding and without allocating.
-// The budget check runs before the payloads exist, so walking every character
-// a second time would put the whole inline decode cost on the line twice; the
-// count is arithmetic instead. Every 4 data characters yield 3 bytes, and a
-// last group of 2 or 3 characters yields 1 or 2. Splitting the count into
-// quotient and remainder keeps the product inside size_t.
+// The budget check runs before the payloads exist. It checks the complete
+// form first, so that malformed base64 of any size is a protocol failure and
+// not a budget failure. The count is arithmetic: every 4 data characters
+// yield 3 bytes, and a last group of 2 or 3 characters yields 1 or 2.
+// Splitting the count into quotient and remainder keeps the product inside
+// size_t.
 size_t b64_decoded_size(const std::string &in) {
   const size_t chars = b64_data_chars(in);
+  for (size_t i = 0; i < chars; ++i)
+    if (b64_value(uint8_t(in[i])) < 0)
+      throw InvalidBase64(non_alphabet_character(i));
   return chars / 4 * 3 + chars % 4 * 3 / 4;
 }
 
@@ -128,9 +137,7 @@ std::vector<uint8_t> b64_decode(const std::string &in) {
   int bits = 0;
   for (size_t i = 0; i < chars; ++i) {
     int8_t v = b64_value(uint8_t(in[i]));
-    if (v < 0)
-      throw InvalidBase64("character " + std::to_string(i) +
-                          " is not in the base64 alphabet");
+    if (v < 0) throw InvalidBase64(non_alphabet_character(i));
     acc = acc << 6 | uint32_t(v);
     bits += 6;
     if (bits >= 8) {
@@ -628,8 +635,21 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
                                  : std::vector<std::string>{}),
         working_directory_->path().string()};
 
+    // A child that stops before exec must not hold the runner past a
+    // termination signal or past the initialization bound.
+    const std::optional<Clock::time_point> exec_deadline = deadline_from_now();
+    bool interrupted = false;
+    const auto stop_waiting = [&] {
+      interrupted = run_interrupted();
+      return interrupted || (exec_deadline && Clock::now() >= *exec_deadline);
+    };
     const diagnostics::SpawnTime forked;
-    const SpawnedChild child = spawn_child(launch);
+    const SpawnedChild child = spawn_child(launch, stop_waiting);
+    if (child.stopped && interrupted) throw RunError(run_interrupt_message());
+    if (child.stopped)
+      throw failure(FailureCategory::Timeout,
+                    "participant '" + name +
+                        "': timeout waiting for exec during initialization");
     if (child.pid < 0)
       throw failure(FailureCategory::Spawn,
                     "participant '" + name + "': " + child.failed_call +
@@ -873,11 +893,7 @@ std::string ProcessParticipant::request_response(
   // The deadline starts before the write, so it covers the complete exchange.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   send_line(line, deadline, step_time);
-  std::string response = read_line(deadline, step_time);
-  // One line answers one request. A byte that arrived with the answer would
-  // otherwise be read as the answer to the next request.
-  if (!read_buffer_.empty()) throw extra_response_data();
-  return response;
+  return read_line(deadline, step_time);
 }
 
 void ProcessParticipant::reject_unrequested_output() {
@@ -964,29 +980,18 @@ std::string ProcessParticipant::read_line(
   // 4 KiB, but a participant cannot make the persistent response buffer grow
   // beyond the configured line limit while it withholds the newline.
   const auto append_checked = [&](const char *data, size_t length) {
-    size_t chunk_start = 0;
-    bool first_line = true;
-    for (;;) {
-      const size_t newline =
-          std::string_view(data + chunk_start, length - chunk_start)
-              .find('\n');
-      if (newline == std::string_view::npos) {
-        const size_t base = first_line ? read_buffer_.size() : 0;
-        if (base > limits_.max_protocol_line_bytes ||
-            length - chunk_start >
-                limits_.max_protocol_line_bytes - base)
-          throw line_limit(over_limit_observed(base, length - chunk_start));
-        break;
-      }
-
-      const size_t base = first_line ? read_buffer_.size() : 0;
-      if (base > limits_.max_protocol_line_bytes ||
-          newline > limits_.max_protocol_line_bytes - base)
-        throw line_limit(over_limit_observed(base, newline));
-      first_line = false;
-      chunk_start += newline + 1;
-      if (chunk_start == length) break;
-    }
+    const size_t newline = std::string_view(data, length).find('\n');
+    const size_t line_bytes =
+        newline == std::string_view::npos ? length : newline;
+    const size_t base = read_buffer_.size();
+    if (base > limits_.max_protocol_line_bytes ||
+        line_bytes > limits_.max_protocol_line_bytes - base)
+      throw line_limit(over_limit_observed(base, line_bytes));
+    // One line answers one request. A byte after the line in the same read
+    // is extra data, whatever its length, so the line limit does not apply
+    // to it. Otherwise it would be read as the answer to the next request.
+    if (newline != std::string_view::npos && newline + 1 < length)
+      throw extra_response_data();
     read_buffer_.append(data, length);
   };
 
@@ -1167,7 +1172,7 @@ ChildProcessGroup ProcessParticipant::send_shutdown() {
 
 ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
     ChildProcessGroup &group,
-    const std::optional<Clock::time_point> &deadline) {
+    const std::optional<Clock::time_point> &deadline, FailedCall &failed) {
   for (;;) {
     if (group.exited()) return ExitWait::Exited;
     if (run_interrupted()) return ExitWait::Interrupted;
@@ -1185,20 +1190,31 @@ ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
     pollfd descriptors[2] = {{child_stdout_, POLLIN, 0},
                              {child_stderr_, POLLIN, 0}};
     const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
-    if (ready <= 0) continue;
-    if (descriptors[0].revents != 0) discard_stdout();
+    if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+    if (ready < 0) {
+      failed = {"poll", errno};
+      return ExitWait::Failed;
+    }
+    if (descriptors[0].revents != 0) {
+      if (const int error = discard_stdout()) {
+        failed = {"read stdout", error};
+        return ExitWait::Failed;
+      }
+    }
     if (descriptors[1].revents != 0) drain_stderr();
   }
 }
 
-void ProcessParticipant::discard_stdout() {
-  while (child_stdout_ >= 0) {
-    char buf[4096];
-    const ssize_t n = read(child_stdout_, buf, sizeof buf);
-    if (n < 0 && errno == EINTR) continue;
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    if (n <= 0) close_stdout();  // EOF or error: the loop ends.
-  }
+int ProcessParticipant::discard_stdout() {
+  // One read for each poll that reports stdout ready. The stdout pipe blocks,
+  // so a second read would wait for a child that keeps stdout open, and the
+  // deadline and the signal check would stop. EINTR goes back to the poll.
+  char buf[4096];
+  const ssize_t n = read(child_stdout_, buf, sizeof buf);
+  if (n == 0) close_stdout();
+  if (n >= 0 || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+    return 0;
+  return errno;
 }
 
 void ProcessParticipant::close_stdout() {
@@ -1231,29 +1247,36 @@ void ProcessParticipant::release_child(ChildProcessGroup &group) {
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
   reject_unrequested_output();
-  const ShutdownExit ended = stop_child();
-  check_shutdown_exit(ended.waited, ended.wait_status);
+  check_shutdown_exit(stop_child());
 }
 
 ProcessParticipant::ShutdownExit ProcessParticipant::stop_child() {
   // The bound starts before the shutdown line, as a Step deadline does.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
-  const ExitWait waited = wait_for_exit(group, deadline);
+  FailedCall failed;
+  const ExitWait waited = wait_for_exit(group, deadline, failed);
   close_stdout();
   // The child already had its time: a late child is ended at once.
   const int wait_status = waited == ExitWait::Exited ? group.terminate()
                                                      : group.escalate();
   release_child(group);
-  return {waited, wait_status};
+  return {waited, wait_status, failed};
 }
 
-void ProcessParticipant::check_shutdown_exit(ExitWait waited,
-                                             int wait_status) {
+void ProcessParticipant::check_shutdown_exit(const ShutdownExit &ended) {
+  const ExitWait waited = ended.waited;
+  const int wait_status = ended.wait_status;
   if (waited == ExitWait::Interrupted)
     throw RunError(run_interrupt_message());
   const std::string after_step =
       steps_sent_ == 0 ? "" : " after " + last_step();
+  if (waited == ExitWait::Failed)
+    throw failure(FailureCategory::Run,
+                  "participant '" + name_ + "': " + ended.failed.call +
+                      " failed during shutdown" + after_step + ": " +
+                      std::strerror(ended.failed.error),
+                  wait_status);
   if (waited == ExitWait::TimedOut)
     throw failure(FailureCategory::Timeout,
                   "participant '" + name_ + "' did not exit within " +
