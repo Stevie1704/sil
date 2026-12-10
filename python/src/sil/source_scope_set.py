@@ -138,10 +138,14 @@ def _versioned(document: Any, key: str, shape: Shape | None,
 
 
 def is_scope_report(path: Path) -> bool:
-    """True when `path` holds a document with the scope report's key."""
+    """True when `path` holds a document with the scope report's key.
+
+    Only the top-level key decides, so `load_scope_set` reports every other
+    defect, a repeated key included. The probe reads nothing else from the
+    document, so a lenient parse is enough."""
     try:
-        document = _json(read_bounded(Path(path), str(path)), str(path))
-    except (OSError, ProfileSetError):
+        document = json.loads(read_bounded(Path(path), str(path)))
+    except (OSError, ProfileSetError, ValueError, RecursionError):
         return False
     return isinstance(document, dict) and REPORT_KEY in document
 

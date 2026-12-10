@@ -412,6 +412,21 @@ def test_a_listed_file_that_repeats_a_key_fails(tmp_path, capsys,
         in err
 
 
+def test_a_scopes_json_that_repeats_a_key_fails_as_a_scope_capture(
+        tmp_path, capsys, monkeypatch):
+    # The report key chooses the reader, so the repeat is reported as a
+    # source-scope capture problem, not as a profile problem.
+    scopes = capture_dir(tmp_path, "complete")
+    scopes.write_text(scopes.read_text().replace(
+        "{", '{"run": {}, ', 1))
+
+    code, out, err = render([scopes], capsys, tmp_path, monkeypatch)
+
+    assert (code, out) == (2, "")
+    assert (f"'{scopes}' is not a source-scope capture this version can "
+            f"present: '{scopes}': object '' repeats key 'run'") in err
+
+
 def test_an_empty_listed_path_fails(tmp_path, capsys, monkeypatch):
     # The empty path names the capture directory, not a file in it.
     scopes = capture_dir(tmp_path, "complete")
