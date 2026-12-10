@@ -2,6 +2,7 @@
 
 #include <sys/types.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,9 @@ struct SpawnedChild {
   // closed again, and a child that started is reaped.
   const char *failed_call = nullptr;
   int error = 0;
+  // True when `stop_waiting` ended the wait for exec. The child was killed
+  // and reaped.
+  bool stopped = false;
 };
 
 // Starts `launch` in its own process group, whose ID is the child's PID.
@@ -45,6 +49,11 @@ struct SpawnedChild {
 // stdout and stderr and no other descriptor, and starts with the default
 // SIGPIPE disposition. When the child cannot set its group, its descriptors
 // or its directory, or cannot exec, the spawn fails with that call.
-SpawnedChild spawn_child(const ChildLaunch &launch);
+//
+// While it waits for exec, the spawn calls `stop_waiting` about every 10 ms.
+// When it returns true, the spawn kills and reaps the child and returns
+// `stopped`. Without it, the wait has no limit.
+SpawnedChild spawn_child(const ChildLaunch &launch,
+                         const std::function<bool()> &stop_waiting = {});
 
 }  // namespace sil

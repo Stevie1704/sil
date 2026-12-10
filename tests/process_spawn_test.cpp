@@ -4,12 +4,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -192,6 +194,33 @@ void test_a_pipe_failure_closes_every_earlier_pipe() {
         "a failed spawn left a descriptor open");
 }
 
+// Set while a test needs a child that stops right after fork, before exec,
+// as a child does that a debugger or a job-control signal stops there.
+volatile sig_atomic_t stop_after_fork = 0;
+
+void stop_the_forked_child() {
+  if (stop_after_fork) raise(SIGSTOP);
+}
+
+void test_the_wait_for_exec_ends_when_the_caller_stops_it() {
+  check(pthread_atfork(nullptr, nullptr, stop_the_forked_child) == 0,
+        "pthread_atfork failed");
+  int polls = 0;
+  const auto started = std::chrono::steady_clock::now();
+  stop_after_fork = 1;
+  const SpawnedChild child =
+      sil::spawn_child(probe_launch(), [&] { return ++polls > 5; });
+  stop_after_fork = 0;
+  const auto waited = std::chrono::steady_clock::now() - started;
+
+  check(child.pid == -1, "spawn succeeded with a child that never execs");
+  check(child.stopped, "the spawn does not say that the caller stopped it");
+  check(polls > 5, "the spawn did not ask the caller while it waited");
+  check(waited < std::chrono::seconds(5), "the stopped wait took too long");
+  check(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD,
+        "the stopped child is not reaped");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -220,6 +249,8 @@ int main(int argc, char **argv) {
     test_a_command_that_cannot_be_executed_reports_exec_and_errno();
     test_a_missing_working_directory_reports_chdir_and_errno();
     test_a_pipe_failure_closes_every_earlier_pipe();
+    // Last: the fork handler that it installs stays installed.
+    test_the_wait_for_exec_ends_when_the_caller_stops_it();
   } catch (const std::exception &e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

@@ -635,8 +635,21 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
                                  : std::vector<std::string>{}),
         working_directory_->path().string()};
 
+    // A child that stops before exec must not hold the runner past a
+    // termination signal or past the initialization bound.
+    const std::optional<Clock::time_point> exec_deadline = deadline_from_now();
+    bool interrupted = false;
+    const auto stop_waiting = [&] {
+      interrupted = run_interrupted();
+      return interrupted || (exec_deadline && Clock::now() >= *exec_deadline);
+    };
     const diagnostics::SpawnTime forked;
-    const SpawnedChild child = spawn_child(launch);
+    const SpawnedChild child = spawn_child(launch, stop_waiting);
+    if (child.stopped && interrupted) throw RunError(run_interrupt_message());
+    if (child.stopped)
+      throw failure(FailureCategory::Timeout,
+                    "participant '" + name +
+                        "': timeout waiting for exec during initialization");
     if (child.pid < 0)
       throw failure(FailureCategory::Spawn,
                     "participant '" + name + "': " + child.failed_call +

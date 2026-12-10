@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -188,16 +189,30 @@ SpawnedChild spawn_failure(const char *call, int error) {
   return failed;
 }
 
-// Reads the status pipe until the child execs or exits; both close the
+enum class StatusWait { Exec, Failed, Stopped, PollFailed };
+
+// Waits on the status pipe until the child execs or exits; both close the
 // child's end. EOF without a report means that exec started, and the child
 // set its group before that, so the parent can signal the group at once.
 // Only the child calls setpgid: if the parent also calls it, the two calls
 // can race on macOS, and both can fail with EPERM (#289).
-bool read_child_failure(int status, ChildFailure &failure) {
+//
+// A child can stop before exec, for example on a job-control signal. Each
+// poll is short, so `stop_waiting` decides on each pass whether the wait goes
+// on. One read follows each poll that shows the pipe ready, so the read never
+// blocks: the report is smaller than PIPE_BUF and arrives in one piece.
+StatusWait wait_for_status(int status,
+                           const std::function<bool()> &stop_waiting,
+                           ChildFailure &failure) {
   for (;;) {
+    if (stop_waiting && stop_waiting()) return StatusWait::Stopped;
+    pollfd descriptor{status, POLLIN, 0};
+    const int ready = poll(&descriptor, 1, 10);
+    if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+    if (ready < 0) return StatusWait::PollFailed;
     const ssize_t n = read(status, &failure, sizeof failure);
     if (n < 0 && errno == EINTR) continue;
-    return n == ssize_t(sizeof failure);
+    return n == ssize_t(sizeof failure) ? StatusWait::Failed : StatusWait::Exec;
   }
 }
 
@@ -207,7 +222,7 @@ const char *child_call_name(ChildCall call) {
                                             : "child setup";
 }
 
-// Collects a child that exited after its failure report.
+// Collects a child that exited after its failure report, or that was killed.
 void reap(pid_t pid) {
   while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
   }
@@ -230,7 +245,8 @@ std::vector<std::string> environment_with(
   return environment;
 }
 
-SpawnedChild spawn_child(const ChildLaunch &launch) {
+SpawnedChild spawn_child(const ChildLaunch &launch,
+                         const std::function<bool()> &stop_waiting) {
   const std::vector<char *> argv = null_terminated(launch.argv);
   std::vector<char *> envp = null_terminated(launch.environment);
 
@@ -252,9 +268,26 @@ SpawnedChild spawn_child(const ChildLaunch &launch) {
 
   status.write.reset();
   ChildFailure failure{};
-  if (read_child_failure(status.read.get(), failure)) {
-    reap(pid);
-    return spawn_failure(child_call_name(failure.call), failure.error);
+  switch (wait_for_status(status.read.get(), stop_waiting, failure)) {
+    case StatusWait::Exec:
+      break;
+    case StatusWait::Failed:
+      reap(pid);
+      return spawn_failure(child_call_name(failure.call), failure.error);
+    case StatusWait::Stopped: {
+      // The child did not exec, so it has no descendants to signal.
+      kill(pid, SIGKILL);
+      reap(pid);
+      SpawnedChild stopped;
+      stopped.stopped = true;
+      return stopped;
+    }
+    case StatusWait::PollFailed: {
+      const int error = errno;
+      kill(pid, SIGKILL);
+      reap(pid);
+      return spawn_failure("poll", error);
+    }
   }
   SpawnedChild child;
   child.pid = pid;

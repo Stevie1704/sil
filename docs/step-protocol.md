@@ -144,6 +144,16 @@ Run failure (exit
 1) naming the participant and initialization phase. Without the option, the
 wait remains unlimited for compatibility.
 
+Before `init`, the kernel waits for the child to start its program (`exec`).
+A child can stop before `exec`, for example on a job-control signal. The
+same `N`-millisecond bound applies to this wait. When it expires, the kernel
+kills the child, and the Run fails with category `timeout` and the message
+`participant 'x': timeout waiting for exec during initialization`. A
+termination signal to the runner ends this wait with category `interrupted`.
+Without the option, only a termination signal ends it. Compatibility: before,
+the kernel waited for `exec` without a limit and did not see a termination
+signal during this wait.
+
 The child echoes the highest offered protocol it supports. An absent
 `ready.protocol` means 1. If a child answers 1 (or omits the field) to an offer
 of 2, the kernel uses only slot zero and applies the established inline fallback
