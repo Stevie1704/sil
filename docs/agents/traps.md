@@ -69,8 +69,8 @@ the fix. Remove an entry when it is no longer true.
   the Native ABI has no teardown call, so this state lives until exit. Fix:
   `LSAN_OPTIONS=suppressions=$PWD/tests/lsan_suppressions.txt:print_suppressions=0`;
   the summary of used suppressions would change the stderr that tests
-  compare. macOS does
-  not detect leaks by default, so it does not show this failure.
+  compare. macOS does not detect leaks by default, so it does not show this
+  failure.
 - **`SIL_BUILD_DIR` must be absolute.** Symptom: with a relative value, Runs
   fail with `cannot resolve '<run dir>/build-.../toy_producer.silp'`. Cause:
   the Manifests name libraries by this path, and `sil-run` resolves it from
