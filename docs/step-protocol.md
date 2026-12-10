@@ -250,8 +250,31 @@ After the run, the kernel sends:
 The child exits without another protocol response. Its exit status is still
 read: a child that exits nonzero, or dies on a signal, fails the Run with
 status 1 even though every Step succeeded, because work a participant only
-finishes at shutdown can fail there. A child that does not exit on its own is
-sent SIGTERM and then, if it still does not exit, SIGKILL. The child becomes
+finishes at shutdown can fail there.
+
+The kernel waits for the direct child to exit. With `--participant-timeout-ms
+N`, the wait is `N` milliseconds of wall-clock time, and it starts before the
+kernel writes the `shutdown` line. Without the option, and for a participant
+that `--hold-deadline` names, the wait has no limit, as for `init` and `step`.
+During the wait the kernel keeps the child's stdout open: it reads and
+discards each byte that the child writes after `shutdown`, so such a write
+never gets `EPIPE`. It keeps reading stderr too. A termination signal to the
+runner ends the wait with category `interrupted`. When the bound expires, the
+child is sent SIGTERM and then, if it still does not exit, SIGKILL. That Run
+fails with category `timeout`, and the failure report names the participant,
+its last Step, and the signal that ended it. A child that exits nonzero, or
+dies on a signal that the kernel did not send, stays category `exit`.
+
+Compatibility (#428): before, the kernel closed stdout at once and gave the
+child about 2 s, then sent SIGTERM, and reported that signal as category
+`exit`. A conforming participant that exits within 2 s behaves as before. A
+slower participant that failed before now passes. Without
+`--participant-timeout-ms`, a participant that never exits now hangs the Run,
+as a hung Step does, instead of failing after about 3 s.
+
+On a failure path, for example after a missed Step deadline or an unexpected
+exit, the Run already failed: the child gets a short fixed grace, then
+SIGTERM, then SIGKILL. The child becomes
 the leader of a private process group before `exec`, so both signals address
 the Process participant and its descendants. The kernel waits for that group
 to drain during the bounded TERM/KILL grace periods even if the direct child

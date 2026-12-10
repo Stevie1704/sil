@@ -172,6 +172,44 @@ def test_terminal_signal_reaps_process_participant_descendants(
     )
 
 
+def _wait_for_file(path: Path) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if path.exists():
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"{path} did not appear")
+
+
+def test_sigterm_during_unbounded_shutdown_wait_is_interrupted(
+    sil_run, descendant_case
+):
+    regions, observer = descendant_case
+    manifest = descendant_manifest("descendant-shutdown-hang", observer).write(
+        observer.parent / "run.json"
+    ).path
+    output = observer.parent / "out.mcap"
+    # No --participant-timeout-ms: only the signal ends the shutdown wait.
+    runner = subprocess.Popen(
+        [str(sil_run), str(manifest), "-o", str(output)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=manifest.parent,
+        env=_scoped_env(regions),
+    )
+    _wait_for_file(Path(f"{observer}.shutdown"))
+    runner.send_signal(signal.SIGTERM)
+    _, stderr = runner.communicate(timeout=10)
+
+    assert "run interrupted" in stderr
+    report = json.loads(Path(f"{output}.failure.json").read_text())
+    assert report["category"] == "interrupted"
+    assert_cleanup(
+        runner, observer, regions, expected_code=1, stderr=stderr
+    )
+
+
 def test_process_without_descendants_preserves_recording_bytes(run_sil, tmp_path):
     log = tmp_path / "protocol.json"
     manifest = Manifest(duration_ns=10_000_000)
