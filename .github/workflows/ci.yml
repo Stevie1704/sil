@@ -80,6 +80,35 @@ jobs:
           SIL_NATIVE_RUNNER: build/native/bin/sil-run
         run: .venv/bin/python -m pytest tests/test_container.py -v
 
+  # macOS is a supported development host (#427): the Process participant
+  # boundary has macOS-only code (no pipe2, F_PREALLOCATE, _NSGetEnviron).
+  # This job builds the kernel and runs the C++ tests and the test suite.
+  # Tests that need Linux skip, and `make test` prints each reason (-rs).
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      # kernel/CMakeLists.txt finds the Homebrew OpenSSL 3 by itself.
+      - name: Install the kernel build dependency
+        run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+
+      - name: Set up Python environment
+        run: make venv
+
+      - name: Build kernel
+        run: make build
+
+      - name: Run C++ unit tests and the test suite
+        run: make test
+
+      - name: Determinism gate on reference manifests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/python/src
+        run: PATH="$PWD/.venv/bin:$PATH" .venv/bin/python tools/determinism_gate.py
+
   # Linux arm64 is a second machine class (#311). This job runs the suite and
   # the determinism gate there. Tests that need the x86-64 class skip, and
   # `make test` prints each reason (-rs). Proofs stay on x86-64 runners. The
