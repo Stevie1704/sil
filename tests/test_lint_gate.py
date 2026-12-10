@@ -23,6 +23,8 @@ def test_ci_lint_job_runs_make_lint_with_the_dev_ruff_pin():
     assert f'"{dev_ruff_pin()}"' in job
     assert "make lint" in job
     assert "cmake" not in job
+    # Without the stamp, `make lint` installs the whole dev extra first.
+    assert "touch .venv/.dev-installed" in job
 
 
 def test_make_lint_checks_the_source_tools_and_tests():

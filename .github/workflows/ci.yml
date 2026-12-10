@@ -29,11 +29,12 @@ jobs:
         with:
           version: "0.13.14"
 
-      # `make lint` skips `make venv` because .venv/bin/python exists.
+      # The stamp makes `make lint` skip the dev install of `make venv`.
       - name: Install ruff
         run: |
           uv venv .venv
           uv pip install -p .venv/bin/python "ruff==0.14.1"
+          touch .venv/.dev-installed
 
       - name: Lint
         run: make lint
