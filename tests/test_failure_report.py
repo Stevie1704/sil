@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT
+from test_replay_bounded import ticks_at, write_recording
 from toys import add_slow_subscriber, toy_manifest
 
 
@@ -142,6 +143,33 @@ def test_route_overflow_names_the_publisher_and_step(sil_run, tmp_path):
     assert report["message"].endswith(
         " during Step 3 at virtual time 30000000 ns"
     )
+
+
+def test_replay_route_overflow_names_the_replay_and_virtual_time(
+    sil_run, tmp_path
+):
+    # Two recorded Messages at the same instant overflow a route of capacity 1.
+    recording = write_recording(
+        tmp_path / "ticks.mcap", ticks_at(FAIL_AT_NS, FAIL_AT_NS)
+    )
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_channel("ticks", schema="toy.Counter")
+    manifest.add_replay("rep", recording=str(recording), channels=["ticks"])
+    add_slow_subscriber(manifest, capacity=1)
+    path = manifest.write(tmp_path / "replay.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "run"
+    assert report["participant"] == "rep"
+    assert report["virtual_time_ns"] == FAIL_AT_NS
+    assert report["step_index"] is None
+    assert "publisher 'rep'" in report["message"]
+    assert "policy 'fail'" in report["message"]
+    assert report["message"].endswith(" at virtual time 30000000 ns")
+    assert report["message"] in proc.stderr
 
 
 @pytest.mark.parametrize(
