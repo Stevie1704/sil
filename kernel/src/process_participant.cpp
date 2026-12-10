@@ -581,10 +581,11 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
                                            participant_timeout,
                                        RunBoundaryLimits limits)
     : engine_(engine), name_(name), period_ns_(spec.authored.step_period_ns),
-      publishes_(spec.authored.publishes), epoch_ns_(engine.manifest().epoch_ns),
+      publishes_(spec.authored.publishes),
+      participant_timeout_(participant_timeout), limits_(limits),
+      epoch_ns_(engine.manifest().epoch_ns),
       sleep_policy_(spec.authored.sleep),
-      thread_policy_(spec.authored.threads), arenas_(name),
-      participant_timeout_(participant_timeout), limits_(limits) {
+      thread_policy_(spec.authored.threads), arenas_(name) {
   try {
     // Preparation resolved this vector against the Manifest directory and
     // digested its executable, so the bytes exec loads are the bytes the record

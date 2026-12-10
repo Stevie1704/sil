@@ -367,6 +367,12 @@ int clock_getres(clockid_t id, struct timespec *res) {
     return 0;
 }
 
+/* glibc declares `tv` nonnull, but a caller can still pass NULL; keep the
+ * check and silence GCC's warning about it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnonnull-compare"
+#endif
 int gettimeofday(struct timeval *tv, void *tz) {
     if (!g_region)
         return REAL(gettimeofday)(tv, tz);
@@ -377,6 +383,9 @@ int gettimeofday(struct timeval *tv, void *tz) {
     }
     return 0;
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 time_t time(time_t *out) {
     if (!g_region)

@@ -7,6 +7,10 @@ name: proof-acc-fmi
 # correction before release; the README explains this deliberate scope.
 
 on:
+  # Weekly, so a moved or changed external input shows before an
+  # unrelated pull request fails on it. One day, one hour per proof.
+  schedule:
+    - cron: '17 9 * * 6'
   pull_request:
     paths:
       - 'proofs/acc-fmi/**'
@@ -16,38 +20,46 @@ on:
       - 'container/install-snapshot-packages.sh'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-acc-fmi-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   qualify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build once and execute all ACC proofs on Linux x86-64
         env:
           SIL_ACC_PROOF: all
         run: proofs/acc-fmi/run-proof.sh "$PWD/build/acc-fmi-evidence"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: acc-fmi-evidence
           path: build/acc-fmi-evidence/qualify/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: acc-loop-evidence
           path: build/acc-fmi-evidence/closed_loop/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: acc-sensitivity-evidence
           path: build/acc-fmi-evidence/sensitivity/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: acc-scenario-evidence
           path: build/acc-fmi-evidence/scenarios/
       - name: Keep all proofs' Manifests and Recordings separately
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: acc-fmi-workspace
           path: |

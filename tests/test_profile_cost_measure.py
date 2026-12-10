@@ -18,7 +18,23 @@ from conftest import ROOT, cpu_collector
 TOOL = ROOT / "tools" / "profile_cost_measure.py"
 sys.path.insert(0, str(ROOT / "tools"))
 
-from profile_cost_measure import split_phases, verify_profile_hashes  # noqa: E402
+from profile_cost_measure import (  # noqa: E402
+    require_profile, split_phases, verify_profile_hashes)
+
+
+def test_a_missing_profile_reports_the_exit_code_and_output(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        require_profile(tmp_path, {"exit_code": 2}, "cpu default",
+                        "perf: permission denied")
+
+    assert "cpu default: no profile, exit 2" in str(stop.value)
+    assert "perf: permission denied" in str(stop.value)
+
+
+def test_a_written_profile_passes_with_a_nonzero_exit(tmp_path):
+    (tmp_path / "profile.json").write_text("{}")
+
+    require_profile(tmp_path, {"exit_code": 1}, "cpu default", "")
 
 
 def test_the_phases_add_up_to_the_end_to_end_time():

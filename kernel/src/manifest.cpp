@@ -20,6 +20,20 @@
 #include "sha256.hpp"
 #include "virtual_time.hpp"
 
+// require_object, require_array and require_value return the json they are
+// given, never their context string. GCC 13 cannot see this: it reports each
+// call with a temporary context string as a possibly dangling reference.
+// These macros silence it around those calls only.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+#define SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN \
+  _Pragma("GCC diagnostic push")                   \
+  _Pragma("GCC diagnostic ignored \"-Wdangling-reference\"")
+#define SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END _Pragma("GCC diagnostic pop")
+#else
+#define SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
+#define SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
+#endif
+
 namespace sil {
 
 using nlohmann::json;
@@ -106,10 +120,10 @@ class RepeatedKeyCheck {
   bool operator()(int, json::parse_event_t event, json &parsed) {
     switch (event) {
       case json::parse_event_t::object_start:
-        containers_.push_back({true});
+        containers_.push_back({true, {}, {}});
         break;
       case json::parse_event_t::array_start:
-        containers_.push_back({false});
+        containers_.push_back({false, {}, {}});
         break;
       case json::parse_event_t::key:
         add_key(parsed.get_ref<const std::string &>());
@@ -263,8 +277,10 @@ SchemaSpec parse_schema(const std::string &name, const json &js) {
   const std::string ctx = "schema '" + name + "'";
   reject_unknown_keys(js, ctx, {"fields"});
   SchemaSpec spec;
+  SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
   const json &fields = require_array(
       require_value(js, "fields", ctx), ctx + " key 'fields'");
+  SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
   if (fields.empty()) fail(ctx + ": fields must be a non-empty array");
   std::set<std::string> field_names;
   for (size_t index = 0; index < fields.size(); index++) {
@@ -362,8 +378,10 @@ InterceptorSpec::OverrideValue extract_override_value(
 
 void parse_interceptors(ChannelSpec &c, const json &arr,
                         const SchemaSpec &schema) {
+  SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
   const json &interceptors = require_array(
       arr, "channel '" + c.name + "' key 'interceptors'");
+  SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
   for (size_t index = 0; index < interceptors.size(); index++) {
     const json &js = interceptors.at(index);
     const std::string ctx = "channel '" + c.name + "' interceptor[" +
@@ -418,7 +436,9 @@ ParticipantSpec parse_participant(const std::string &name, const json &js,
   const std::string ctx = "participant '" + name + "'";
   const json &participant = require_object(js, ctx);
   const auto check_channels = [&](const json &value, const char *key) {
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &arr = require_array(value, ctx + " key '" + key + "'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     std::vector<std::string> out;
     std::set<std::string> seen;
     for (size_t index = 0; index < arr.size(); index++) {
@@ -438,7 +458,9 @@ ParticipantSpec parse_participant(const std::string &name, const json &js,
   };
   const auto check_subscriber_routes = [&](const json &value) {
     const char *key = "subscribes";
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &arr = require_array(value, ctx + " key 'subscribes'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     std::vector<SubscriberRouteSpec> out;
     std::set<std::string> seen;
     for (size_t index = 0; index < arr.size(); index++) {
@@ -536,9 +558,11 @@ ParticipantSpec parse_participant(const std::string &name, const json &js,
                          "publishes", "priority", "shim", "sleep",
                          "threads"});
     ProcessSpec ps;
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &cmd = require_array(
         require_value(participant, "command", ctx),
         ctx + " key 'command'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     if (cmd.empty())
       fail(ctx + ": command must be a non-empty array");
     for (size_t index = 0; index < cmd.size(); index++)
@@ -607,9 +631,11 @@ ParticipantSpec parse_participant(const std::string &name, const json &js,
     rs.recording = required<std::string>(participant, "recording", ctx);
     rs.recording_hash =
         required<std::string>(participant, "recording_hash", ctx);
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &chans = require_array(
         require_value(participant, "channels", ctx),
         ctx + " key 'channels'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     if (chans.empty())
       fail(ctx + ": channels must be a non-empty array");
     rs.channels = check_channels(chans, "channels");
@@ -751,17 +777,21 @@ Manifest load_manifest(const std::filesystem::path &path) {
     if (!virtual_time_after(m.epoch_ns, m.duration_ns))
       fail("manifest keys 'epoch_ns' + 'duration_ns' exceed 2^64-1 ns");
 
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &schemas = require_object(
         require_value(doc, "schemas", "manifest"),
         "manifest key 'schemas'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     for (auto it = schemas.begin(); it != schemas.end(); ++it)
       m.schemas.emplace(it.key(), parse_schema(it.key(), it.value()));
 
     // nlohmann objects iterate key-sorted: channel/participant order is
     // name-determined, never author-order, so hashes and IDs are stable.
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &channels = require_object(
         require_value(doc, "channels", "manifest"),
         "manifest key 'channels'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     for (auto it = channels.begin(); it != channels.end(); ++it) {
       const std::string &name = it.key();
       const json &js = it.value();
@@ -819,9 +849,11 @@ Manifest load_manifest(const std::filesystem::path &path) {
       m.channels.push_back(std::move(c));
     }
 
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_BEGIN
     const json &participants = require_object(
         require_value(doc, "participants", "manifest"),
         "manifest key 'participants'");
+    SIL_DANGLING_REFERENCE_FALSE_POSITIVE_END
     for (auto it = participants.begin(); it != participants.end(); ++it)
       m.participants.push_back(parse_participant(it.key(), it.value(), m));
 

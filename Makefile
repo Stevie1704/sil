@@ -6,6 +6,7 @@ BUILD_DIR    ?= build
 BUILD_TYPE   ?= Release
 PYTHON       := .venv/bin/python
 PYTHON_BIN   := $(CURDIR)/.venv/bin
+DEV_INSTALLED := .venv/.dev-installed
 # Absolute, because `sil-run` starts each participant in its own kernel-owned
 # working directory: a relative entry would be resolved from there, not from
 # the source tree. See docs/step-protocol.md.
@@ -27,10 +28,15 @@ help: ## Show this help
 
 # Environment ------------------------------------------------------------------
 .PHONY: venv
-venv: $(PYTHON) ## Create the venv and install the Python package (with dev deps)
+venv: $(DEV_INSTALLED) ## Create the venv and install the Python package (with dev deps)
 $(PYTHON):
 	uv venv .venv
-	uv pip install -p $(PYTHON) -e "python/[dev]"
+# The dev lock fixes the versions that the gating CI jobs test with. See
+# CONTRIBUTING.md for the command that updates it. The stamp reinstalls when
+# the dev requirements change, so an older .venv gets a new tool such as ruff.
+$(DEV_INSTALLED): $(PYTHON) python/pyproject.toml python/requirements-dev.lock
+	uv pip install -p $(PYTHON) --constraint python/requirements-dev.lock -e "python/[dev]"
+	touch $@
 
 # Build ------------------------------------------------------------------------
 $(BUILD_DIR)/CMakeCache.txt:
@@ -49,7 +55,11 @@ build: configure ## Build the kernel (sil-run)
 .PHONY: test
 test: venv build ## Run the full pytest suite (incl. determinism exit criterion)
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
-	SIL_SKIP_BUILD=1 $(PYTHON) -m pytest tests/ -v -rs
+	SIL_SKIP_BUILD=1 $(PYTHON) -m pytest tests/ -v -rs -o faulthandler_timeout=600
+
+.PHONY: lint
+lint: venv ## Check the Python sources, tools and tests with ruff
+	$(PYTHON) -m ruff check python/src tools tests
 
 .PHONY: test-fast
 test-fast: venv ## Run tests, letting pytest build the kernel on demand

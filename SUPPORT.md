@@ -118,16 +118,36 @@ either class. A built runner has no OpenSSL runtime dependency
 ([decision](docs/adr/0006-sha256-backend-static-openssl.md)).
 
 Continuous integration runs the test suite and the determinism gate on both
-classes, with one interpreter. A test that needs an x86-64 artifact skips on
-Linux arm64 and names its reason. An older supported Python is declared, not
-exercised. The proof workflows run on Linux x86-64 only. The release workflow builds
-and smoke-tests the native archive of each class on a runner of that class.
+classes. A test that needs an x86-64 artifact skips on Linux arm64 and names
+its reason. These gating Linux jobs use the Python 3.12 of the `ubuntu-24.04`
+runner images. On Linux x86-64, continuous integration also runs the test suite
+on the declared Python floor, with Debian bookworm's Python 3.11.2, and on the
+newest stable CPython. The `test-macos` job uses the Python 3 that `uv venv`
+finds on its runner. Other Python versions are declared, not tested. The proof
+workflows run on Linux x86-64 only. The release workflow builds
+and smoke-tests the native archive of each class on a runner of that class. The
+`test-macos` job builds and tests on the macOS development host, described
+below.
 
-macOS and Windows are not supported as native hosts. The Clock shim is a
-`LD_PRELOAD` library and has no counterpart there. On Windows, run the Linux
+macOS and Windows are not supported as native hosts. The supported Clock shim
+is the `LD_PRELOAD` library on Linux. On Windows, run the Linux
 release in WSL2. On macOS, run the runtime image in Docker; on Apple silicon,
 the `linux/arm64` image runs natively
 ([docs/getting-started.md](docs/getting-started.md#windows-and-macos)).
+
+### Development host
+
+macOS arm64 is the maintainers' development host. On each pull request and
+each push to `main`, the `test-macos` job of continuous integration builds the
+kernel there and runs the C++ tests, the test suite and the determinism gate.
+Expect a build from source and the test suite to work on macOS arm64. Tests
+that need Linux skip and name their reason.
+
+This is not support. For macOS, there is no release artifact, no
+determinism guarantee and no profiling. The build makes the Clock shim as
+`libsil_clock_shim.dylib`, and `test-macos` runs its tests, but it is not a
+supported Clock-control path. A Recording from macOS is not a valid bit
+comparison with a Recording from either Linux class.
 
 ### Across machine classes
 

@@ -1,0 +1,3 @@
+# Lint gate (`make lint`, ci.yml `lint`). The default rule set; add rule sets
+# only together with their fixes.
+target-version = "py311"

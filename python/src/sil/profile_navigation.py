@@ -5,7 +5,7 @@ import hashlib
 from dataclasses import replace
 from pathlib import Path
 
-from sil.diagnostics_html_markup import Html, code, join, section, table, tag, void
+from sil.diagnostics_html_markup import Html, code, section, table, tag, void
 from sil.diagnostics_report import ReportError, parse_report
 from sil.profile_set import ProfileSet, ProfileSetError, read_bounded
 

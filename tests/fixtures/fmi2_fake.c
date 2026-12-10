@@ -146,7 +146,7 @@ void fmi2FreeInstance(void *component) {
                     size_t n, type *out) {                                 \
     instance_t *instance = component;                                      \
     for (size_t i = 0; i < n; ++i) {                                       \
-      if (references[i] < (first) || references[i] >= (first) + (count))  \
+      if (references[i] - (first) >= (count)) /* wraps below first */  \
         return 3;                                                          \
       out[i] = instance->values[references[i] - (first)];                 \
     }                                                                      \
@@ -156,7 +156,7 @@ void fmi2FreeInstance(void *component) {
                     size_t n, const type *in) {                            \
     instance_t *instance = component;                                      \
     for (size_t i = 0; i < n; ++i) {                                       \
-      if (references[i] < (first) || references[i] >= (first) + (count))  \
+      if (references[i] - (first) >= (count)) /* wraps below first */  \
         return 3;                                                          \
       instance->values[references[i] - (first)] = in[i];                   \
     }                                                                      \

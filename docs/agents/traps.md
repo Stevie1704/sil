@@ -57,6 +57,27 @@ the fix. Remove an entry when it is no longer true.
   SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` before
   builds and before tests that compile (the staged-install tests call `cc`).
   Do not change the repo to work around it.
+- **ASan library in an uninstrumented process.** Symptom: on Linux, a test
+  against an ASan build fails with `ASan runtime does not come first in
+  initial library list`. Cause: the Clock shim is preloaded (`LD_PRELOAD`)
+  into a Process participant such as Python, or a fixture library is loaded
+  into Python through `ctypes`; that process has no ASan runtime. Fix: keep
+  such tests off the ASan build. The `sanitize` job in `ci.yml` runs the
+  Clock shim tests on a UBSan-only build, which has no such check; its
+  comment names the tests. macOS does not show this failure.
+- **LeakSanitizer reports Participant state.** Symptom: `sil-run` from an
+  ASan build exits 1 with a leak allocated in `sil_participant_init`. Cause:
+  the Native ABI has no teardown call, so this state lives until exit. Fix:
+  `LSAN_OPTIONS=suppressions=$PWD/tests/lsan_suppressions.txt:print_suppressions=0`;
+  the summary of used suppressions would change the stderr that tests
+  compare. Also link with `-Wl,-z,nodelete`, as the `sanitize` job does: the
+  runner unloads the libraries before the leak check, and the frames of an
+  unloaded library have no name, so the suppression does not match. macOS
+  does not detect leaks by default, so it does not show this failure.
+- **`SIL_BUILD_DIR` must be absolute.** Symptom: with a relative value, Runs
+  fail with `cannot resolve '<run dir>/build-.../toy_producer.silp'`. Cause:
+  the Manifests name libraries by this path, and `sil-run` resolves it from
+  each Participant's working directory.
 
 ## Flaky tests
 

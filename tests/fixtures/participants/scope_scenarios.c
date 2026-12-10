@@ -31,6 +31,7 @@
  */
 #define _GNU_SOURCE
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -152,11 +153,28 @@ static void contention(void) {
   pthread_join(thread, NULL);
 }
 
+/* Write all `size` bytes at `offset`: continue after a short write, retry
+ * on EINTR and stop on any other error. */
+static void pwrite_all(int fd, const void *data, size_t size, off_t offset) {
+  const char *at = data;
+  while (size > 0) {
+    const ssize_t written = pwrite(fd, at, size, offset);
+    if (written < 0 && errno == EINTR) continue;
+    if (written <= 0) return;
+    at += written;
+    size -= (size_t)written;
+    offset += written;
+  }
+}
+
 static void corrupt_header(void) {
   const char *session = getenv("SIL_SOURCE_SCOPE_SESSION");
   const char *fd = session ? strstr(session, "fd=") : NULL;
   const uint32_t flags = 1;
-  if (fd != NULL) (void)pwrite(atoi(fd + 3), &flags, sizeof flags, 36);
+  if (fd == NULL) return;
+  /* A failed write leaves the header valid, and the test that asks for the
+   * corruption then fails on the capture it reads. */
+  pwrite_all(atoi(fd + 3), &flags, sizeof flags, 36);
 }
 
 /* Fill the file system of `path`, leaving no block for other writers. */

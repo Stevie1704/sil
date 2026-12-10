@@ -95,6 +95,16 @@ def split_phases(start_ns: int, runner_end_ns: int, end_ns: int,
             "post_run_without_hash_ns": post_run - profile_hash_ns}
 
 
+def require_profile(out: Path, driver: dict, label: str, output: str) -> None:
+    """A profile command can exit non-zero and still write its profile.
+
+    Only a missing profile is a failure; then report why the command ended.
+    """
+    if not (out / "profile.json").is_file():
+        raise SystemExit(f"{label}: no profile, exit {driver['exit_code']}\n"
+                         f"{output}")
+
+
 def verify_profile_hashes(rows: list[dict], directory: Path) -> None:
     """Each digest of the profile tool must match an independent SHA-256."""
     for row in rows:
@@ -181,6 +191,7 @@ def capture_once(case: str, manifest: Path, mode: str, build_source: Path,
         raise SystemExit(f"{case} {mode}: exit {done.returncode}\n{done.stderr}")
     driver = json.loads(result.read_text())
     out = (work / "prof").resolve()
+    require_profile(out, driver, f"{case} {mode}", done.stdout + done.stderr)
     # A capture can be incomplete while its Run succeeded, for example with an
     # Activation join that a host cannot prove. The Run is what must succeed.
     status = json.loads((out / "profile.json").read_text())["run"]["status"]

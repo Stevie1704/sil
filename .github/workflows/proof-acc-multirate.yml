@@ -13,12 +13,19 @@ on:
       - '.github/workflows/proof-acc-multirate.yml'
       - 'container/install-snapshot-packages.sh'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-acc-multirate-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   proof:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check the authored schedule and comparison contract
         run: |
           python -m pip install -e 'python/[dev]'
@@ -29,7 +36,7 @@ jobs:
         run: proofs/acc-fmi/multirate-bundle.sh run "$PWD/build/acc-multirate-bundle" "$PWD/build/acc-multirate-evidence"
       - name: Keep the contract, report, Manifests and Recordings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: acc-multirate-evidence
           path: |

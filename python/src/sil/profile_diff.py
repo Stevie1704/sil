@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sil.diagnostics_format import provenance_mode
 from sil.diagnostics_html import page
-from sil.diagnostics_html_markup import code, join, section, table, tag
+from sil.diagnostics_html_markup import join, section, table, tag
 from sil.diagnostics_report import new_path_problem, write_new_file
 from sil.diagnostics_run import GivenOnce, command_error
 from sil.profile_analysis import cpu_ranking, cpu_rows, function_paths, profile_tasks

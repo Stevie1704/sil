@@ -1,0 +1,8 @@
+# The workflows pin each action by commit SHA (#442). Dependabot proposes
+# the update PRs that move those pins and their tag comments.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

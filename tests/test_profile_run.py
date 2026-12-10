@@ -763,7 +763,8 @@ def test_activations_stream_observations_beside_the_capture(
     assert "activations: unavailable" in proc.stdout
     ordinary = subprocess.run([str(sil_run), str(manifest), "-o",
                                str(tmp_path / "ordinary.mcap")],
-                              capture_output=True, cwd=tmp_path)
+                              capture_output=True, text=True, cwd=tmp_path)
+    assert ordinary.returncode == 0, ordinary.stderr
     assert (out / "run.mcap").read_bytes() == \
         (tmp_path / "ordinary.mcap").read_bytes()
 

@@ -5,31 +5,74 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its superseded run. Other runs get a
+# group of their own: a shared group would also cancel a pending run on main
+# and leave that commit without the `ci` result that a release tag needs.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  # The lint gate needs only ruff: no kernel build, no other dev dependency.
+  # The pin must match the dev extra in python/pyproject.toml
+  # (tests/test_lint_gate.py checks it).
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
 
-      - name: Set up Python environment
+      # The stamp makes `make lint` skip the dev install of `make venv`.
+      - name: Install ruff
         run: |
-          # tests/test_install_script.py creates venvs with pip, which needs
-          # ensurepip: Ubuntu ships it in python3-venv.
-          python3 -c "import ensurepip" 2>/dev/null ||
-            sudo apt-get install -y --no-install-recommends python3-venv
           uv venv .venv
-          uv pip install -p .venv/bin/python -e "python/[dev]"
+          uv pip install -p .venv/bin/python "ruff==0.14.1"
+          touch .venv/.dev-installed
 
-      - name: Install the kernel build dependency
+      - name: Lint
+        run: make lint
+
+  # The runner labels name a fixed image: a moving `-latest` label changed the
+  # interpreter of this job with no commit here (#439). 24.04 matches the
+  # arm64 job and the lint job.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
+
+      - name: Install the build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libssl-dev
+          # tests/test_install_script.py creates venvs with pip, which needs
+          # ensurepip: Ubuntu ships it in python3-venv.
+          sudo apt-get install -y --no-install-recommends libssl-dev \
+            python3-venv
 
+      # The dev lock keeps this gating job on known versions (#439).
+      - name: Set up Python environment
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
+
+      # A compiler warning fails CI (#438). User and release builds keep
+      # warnings as warnings, so a newer compiler there cannot fail them.
       - name: Build kernel
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build build -j "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Run C++ unit tests
@@ -42,7 +85,7 @@ jobs:
       - name: Run tests
         env:
           SIL_TEST_CHROME: google-chrome
-        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v
+        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v -o faulthandler_timeout=600
 
       # Each Manifest that the gate lists is recorded twice and must give
       # bit-identical MCAP on each push. The docstring of
@@ -78,18 +121,33 @@ jobs:
           SIL_CONTAINER_IMAGE: sil-runtime:ci
           SIL_CONTAINER_ACCEPTANCE_IMAGE: sil-acceptance:ci
           SIL_NATIVE_RUNNER: build/native/bin/sil-run
-        run: .venv/bin/python -m pytest tests/test_container.py -v
+        run: .venv/bin/python -m pytest tests/test_container.py -v -o faulthandler_timeout=600
 
-  # macOS is a supported development host (#427): the Process participant
-  # boundary has macOS-only code (no pipe2, F_PREALLOCATE, _NSGetEnviron).
-  # This job builds the kernel and runs the C++ tests and the test suite.
-  # Tests that need Linux skip, and `make test` prints each reason (-rs).
+  # macOS arm64 is the maintainers' development host, not a supported host
+  # (SUPPORT.md "Development host", #440). The Process participant boundary
+  # and sil.matrix have macOS-only code (no pipe2, F_PREALLOCATE,
+  # _NSGetEnviron, the /bin/ps fallback, ru_maxrss in bytes). This job builds
+  # the kernel and runs the C++ tests, the test suite and the determinism
+  # gate. Tests that need Linux skip, and `make test` prints each reason (-rs).
+  # SIL_TEST_CHROME stays unset, so the HTML browser checks skip.
   test-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
+
+      # A new SDK can break linking (docs/agents/traps.md, "macOS 27.0 SDK").
+      # A pinned Xcode makes a runner image update visible as a commit here.
+      - name: Select the Xcode toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --show-sdk-version
 
       # kernel/CMakeLists.txt finds the Homebrew OpenSSL 3 by itself.
       - name: Install the kernel build dependency
@@ -97,6 +155,12 @@ jobs:
 
       - name: Set up Python environment
         run: make venv
+
+      # A compiler warning fails CI (#438). `make build` keeps this cache.
+      - name: Configure the kernel build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
 
       - name: Build kernel
         run: make build
@@ -115,10 +179,13 @@ jobs:
   # release workflow builds the arm64 archive and image on arm64 runners.
   test-arm64:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
 
       - name: Install the build dependencies
         run: |
@@ -130,6 +197,12 @@ jobs:
 
       - name: Set up Python environment
         run: make venv
+
+      # A compiler warning fails CI (#438). `make build` keeps this cache.
+      - name: Configure the kernel build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
 
       # An unlimited -j can run out of memory on arm64 hosts (#407).
       - name: Build kernel
@@ -144,3 +217,202 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/python/src
         run: .venv/bin/python tools/determinism_gate.py
+
+  # The declared Python floor and the newest Python (#439). The floor leg uses
+  # Debian bookworm's python3 (3.11.2), at the libc level that SUPPORT.md
+  # names, and installs from the dev lock. The latest leg uses the newest
+  # stable CPython release, without the lock, so an upstream release
+  # breaks this leg first and not the gating jobs. tests/test_container.py
+  # needs the Docker images of the test job and does not run here.
+  python-versions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: floor
+            container: debian:bookworm
+            # The container runs as root, and root ignores the file modes
+            # that the permission tests set.
+            as: runuser -u builder --
+          - leg: latest
+            container: ''
+            as: ''
+    # An empty image runs the job on the runner itself. --init makes an init
+    # process PID 1 of the container. It reaps the orphaned descendants that
+    # the Process boundary tests kill; without it they stay zombies, and
+    # kill(pid, 0) reports them as alive.
+    container:
+      image: ${{ matrix.container }}
+      options: --init
+    steps:
+      # tools/install.sh downloads with curl (tests/test_install_script.py).
+      - name: Install the floor build dependencies
+        if: matrix.leg == 'floor'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl \
+            git cmake g++ make libssl-dev python3-venv
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
+
+      - name: Set up the floor Python environment
+        if: matrix.leg == 'floor'
+        run: |
+          uv venv --python /usr/bin/python3 .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
+          useradd --create-home builder
+          # The tests run `uv build` as builder in the cache of setup-uv.
+          chown -R builder "$GITHUB_WORKSPACE" "$UV_CACHE_DIR"
+          # A participant that runs bare python3 gets the venv.
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The pinned uv freezes its CPython catalog; setup-python asks the
+      # versions manifest for the newest CPython release.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        if: matrix.leg == 'latest'
+        with:
+          python-version: '3.x'
+          check-latest: true
+
+      - name: Set up the latest Python environment
+        if: matrix.leg == 'latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev
+          uv venv --python "${{ steps.python.outputs.python-path }}" .venv
+          uv pip install -p .venv/bin/python -e "python/[dev]"
+          # A participant that runs bare python3 gets the venv.
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Show the interpreter
+        run: .venv/bin/python --version
+
+      - name: Build kernel
+        run: ${{ matrix.as }} make build JOBS=4
+
+      - name: Run C++ unit tests
+        run: ${{ matrix.as }} ctest --test-dir build --output-on-failure
+
+      - name: Run tests
+        env:
+          SIL_SKIP_BUILD: '1'
+        run: >-
+          ${{ matrix.as }} .venv/bin/python -m pytest tests/ -v -rs
+          -o faulthandler_timeout=600 --ignore=tests/test_container.py
+
+  # ASan and UBSan on the kernel, the Clock shim and the source-scope observer
+  # (#438). It runs in parallel to `test` and does not gate the Docker build.
+  # The pytest subset drives sil-run with Native participants, Arenas and the
+  # source-scope observer. Runs that preload the Clock shim (the ClockShim
+  # test classes, tests/test_clock_shim.py, tests/test_region_lifetime.py)
+  # use a second, UBSan-only build: an ASan shim preloaded into an
+  # uninstrumented process such as Python stops at load ("ASan runtime does
+  # not come first"), see docs/agents/traps.md. Tests that load fixture
+  # libraries into Python through ctypes are not in the subset for the same
+  # reason. tests/lsan_suppressions.txt says why Participant state may leak.
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # print_suppressions=0: the suppression summary would change the
+      # stderr that tests compare between runners.
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt:print_suppressions=0
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          version: "0.13.14"
+
+      # docs/agents/traps.md, "ASan on the ubuntu-26.04 runner": ASan shadow
+      # memory can collide with a mapping under 32-bit mmap randomization.
+      - name: Limit mmap randomization for AddressSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev \
+            python3-venv
+
+      # The dev lock keeps this gating job on known versions (#439).
+      - name: Set up Python environment
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python \
+            --constraint python/requirements-dev.lock -e "python/[dev]"
+
+      # -z nodelete keeps each Participant library mapped after dlclose, so
+      # LeakSanitizer names its frames and needs no kernel-frame suppression.
+      - name: Build the sanitized kernel
+        run: |
+          cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,nodelete \
+            -DCMAKE_MODULE_LINKER_FLAGS=-Wl,-z,nodelete
+          cmake --build build-sanitize -j "$(getconf _NPROCESSORS_ONLN)"
+
+      - name: Run C++ unit tests
+        run: ctest --test-dir build-sanitize --output-on-failure
+
+      # SIL_BUILD_DIR is absolute: Manifests name libraries by that path, and
+      # sil-run resolves them from each Participant's working directory.
+      # Four source-scope tests check what this build changes, so they run
+      # only in the test job:
+      # - finalization_is_one_store disassembles the observer and finds the
+      #   sanitizer calls in it.
+      # - unloads_the_library_before_it_exits sees the link map destroyed at
+      #   dlclose, which -z nodelete prevents.
+      # - dormant_outside_a_scopes_capture loads the observer into Python,
+      #   and cannot_activate_is_unavailable[clock] preloads an uninstrumented
+      #   library into the runner: ASan must come first in the library list.
+      - name: Run the sanitizer test subset
+        env:
+          SIL_SKIP_BUILD: "1"
+          SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize
+        run: |
+          .venv/bin/python -m pytest -v -rs -o faulthandler_timeout=600 \
+            -k "not ClockShim and not finalization_is_one_store \
+              and not unloads_the_library_before_it_exits \
+              and not dormant_outside_a_scopes_capture \
+              and not (cannot_activate_is_unavailable and clock)" \
+            tests/test_determinism.py \
+            tests/test_step_protocol.py \
+            tests/test_protocol_limits.py \
+            tests/test_bounded_routes.py \
+            tests/test_replayer.py \
+            tests/test_run_boundary.py \
+            tests/test_failure_report.py \
+            tests/test_source_scope_capture.py \
+            tests/test_source_scope_contract.py
+
+      # UBSan needs no runtime first in the library list, so this shim can be
+      # preloaded into Python. Only the targets that the shim tests run.
+      - name: Build the Clock shim and the runner with UBSan only
+        run: |
+          cmake -S . -B build-ubsan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-ubsan -j "$(getconf _NPROCESSORS_ONLN)" \
+            --target sil-run sil_clock_shim sil_clock_probe sil_thread_probe
+
+      - name: Run the Clock shim tests under UBSan
+        env:
+          SIL_SKIP_BUILD: "1"
+          SIL_BUILD_DIR: ${{ github.workspace }}/build-ubsan
+        run: |
+          .venv/bin/python -m pytest -v -rs -o faulthandler_timeout=600 \
+            -k "ClockShim or clock_shim or region_lifetime" \
+            tests/test_clock_shim.py \
+            tests/test_region_lifetime.py \
+            tests/test_run_boundary.py

@@ -6,6 +6,10 @@ name: proof-osmp-sensor
 # no network on native Linux x86-64.
 
 on:
+  # Weekly, so a moved or changed external input shows before an
+  # unrelated pull request fails on it. One day, one hour per proof.
+  schedule:
+    - cron: '17 7 * * 6'
   pull_request:
     paths:
       - 'proofs/osmp-sensor/**'
@@ -13,24 +17,31 @@ on:
       - 'container/install-snapshot-packages.sh'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-osmp-sensor-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   inspect:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch, build, inspect and run the OSMP FMUs
         timeout-minutes: 40
         run: proofs/osmp-sensor/run-proof.sh "$PWD/build/osmp-sensor"
       - name: Keep the FMU bundle
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: osmp-sensor-bundle
           path: build/osmp-sensor/bundle/
       - name: Keep the inspection evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: osmp-sensor-evidence
           path: build/osmp-sensor/evidence/

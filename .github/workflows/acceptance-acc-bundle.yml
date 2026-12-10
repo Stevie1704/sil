@@ -16,16 +16,23 @@ on:
       - '.github/workflows/acceptance-acc-bundle.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-acc-bundle-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   acceptance:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Overall job deadline. A wedged Participant is caught much earlier by the
     # per-response deadline below; this bounds the whole adoption path.
     timeout-minutes: 75
     env:
       SIL_ACC_PARTICIPANT_TIMEOUT_MS: '30000'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Prepare the pinned acceptance bundle
         timeout-minutes: 45
@@ -42,14 +49,14 @@ jobs:
 
       - name: Keep the pinned bundle
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: acc-acceptance-bundle
           path: build/acc-acceptance-bundle/
 
       - name: Keep the acceptance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: acc-acceptance-evidence
           path: build/acc-acceptance-evidence/
