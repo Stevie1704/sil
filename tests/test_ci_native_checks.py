@@ -1,0 +1,65 @@
+"""The native-code gates in CI: warnings as errors and the sanitizer job (#438).
+
+These read the workflow as text, as tests/test_release_image.py does, so the
+suite needs no YAML parser.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WARNINGS_AS_ERRORS = "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+
+
+def ci_jobs() -> dict[str, str]:
+    """The text of each job in the ci workflow, by job id."""
+    text = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([a-z0-9-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_each_build_job_treats_a_compiler_warning_as_an_error():
+    jobs = ci_jobs()
+    for name in ("test", "test-arm64", "test-macos"):
+        assert WARNINGS_AS_ERRORS in jobs[name], name
+
+
+def test_user_builds_do_not_treat_a_compiler_warning_as_an_error():
+    # A newer compiler in a release or developer build must not fail it.
+    for path in ("Dockerfile", "Makefile"):
+        assert "COMPILE_WARNING_AS_ERROR" not in (ROOT / path).read_text(), path
+    cmake = (ROOT / "CMakeLists.txt").read_text()
+    assert "set(CMAKE_COMPILE_WARNING_AS_ERROR" not in cmake
+    assert "COMPILE_WARNING_AS_ERROR ON" not in cmake
+
+
+def test_project_targets_compile_with_the_common_warnings():
+    cmake = (ROOT / "CMakeLists.txt").read_text()
+    assert "add_compile_options(-Wall -Wextra)" in cmake
+    # The options apply to the subdirectories added after them, and the
+    # third-party includes do not warn.
+    assert cmake.index("add_compile_options(-Wall -Wextra)") < cmake.index(
+        "add_subdirectory(kernel)")
+    assert "INTERFACE_SYSTEM_INCLUDE_DIRECTORIES" in cmake
+
+
+def test_sanitizer_job_runs_ctest_and_pytest_on_an_asan_ubsan_build():
+    job = ci_jobs()["sanitize"]
+    assert "runs-on: ubuntu-24.04\n" in job
+    assert "timeout-minutes: 45" in job
+    # docs/agents/traps.md, "ASan on the ubuntu-26.04 runner".
+    assert "sudo sysctl -w vm.mmap_rnd_bits=28" in job
+    flags = "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+    assert f'-DCMAKE_C_FLAGS="{flags}"' in job
+    assert f'-DCMAKE_CXX_FLAGS="{flags}"' in job
+    assert "-DCMAKE_BUILD_TYPE=RelWithDebInfo" in job
+    assert "ctest --test-dir build-sanitize" in job
+    # Absolute: Manifests name the libraries by this path.
+    assert "SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize" in job
+    assert ("LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt"
+            ":print_suppressions=0") in job
+    assert "tests/test_determinism.py" in job
+    assert "tests/test_source_scope_capture.py" in job

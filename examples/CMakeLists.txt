@@ -56,6 +56,12 @@ add_custom_command(
           ${ADAS_DIR}/schemas.json)
 add_custom_target(adas_messages DEPENDS ${ADAS_GEN_DIR}/adas_messages.h)
 
+# GCC 13 at -O2 reports `lead` in adas_ref_advance as maybe uninitialized; it
+# cannot see that select_lead writes it before any read. The source stays as
+# it is: the adas-fmu proof pins its digest.
+set_source_files_properties(${ADAS_DIR}/adas_reference.c PROPERTIES
+  COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU>:-Wno-maybe-uninitialized>")
+
 function(add_adas_reference name)
   add_library(${name} MODULE ${ADAS_DIR}/adas_reference.c
     ${ADAS_DIR}/sil_adapter.c)

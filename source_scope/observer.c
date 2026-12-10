@@ -65,6 +65,16 @@ struct header {
   uint8_t reserved[95];
 } __attribute__((packed));
 _Static_assert(sizeof(struct header) == kHeaderBytes, "raw header layout");
+/* The header is packed, but the fields the observer accesses atomically are
+ * naturally aligned in the layout, and the mapping is page-aligned. */
+_Static_assert(offsetof(struct header, state) % 2 == 0, "state alignment");
+_Static_assert(offsetof(struct header, records) % 8 == 0, "records alignment");
+_Static_assert(offsetof(struct header, dropped_full) % 8 == 0,
+               "dropped_full alignment");
+_Static_assert(offsetof(struct header, dropped_contended) % 8 == 0,
+               "dropped_contended alignment");
+_Static_assert(offsetof(struct header, clock_errors) % 8 == 0,
+               "clock_errors alignment");
 
 struct record {
   uint64_t monotonic_ns;
@@ -198,8 +208,11 @@ static int find_build_id(struct dl_phdr_info *info, size_t size, void *data) {
 static void refuse_activation(struct header *h, size_t size) {
   if (h == NULL) {
     const uint16_t state = kUnavailable;
-    (void)pwrite(session.fd, &state, sizeof state,
-                 offsetof(struct header, state));
+    /* Best effort: with no mapping there is no counter for a failed store,
+     * and the observer stays dormant either way. */
+    const ssize_t stored = pwrite(session.fd, &state, sizeof state,
+                                  offsetof(struct header, state));
+    (void)stored;
   } else {
     __atomic_store_n(&h->state, (uint16_t)kUnavailable, __ATOMIC_RELEASE);
     munmap(h, size);
@@ -269,7 +282,11 @@ static void activate(uintptr_t caller) {
   atomic_store_explicit(&mode, kRecording, memory_order_release);
 }
 
-static void count(uint64_t *counter) {
+/* Add one to the header counter at `offset`. A pointer to a member of the
+ * packed header would not carry its alignment, so the counter is reached
+ * through its offset, which the assertions above keep 8-byte aligned. */
+static void count(size_t offset) {
+  uint64_t *counter = (uint64_t *)((char *)mapped + offset);
   __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED);
 }
 
@@ -287,18 +304,18 @@ static void observe(uint16_t id, uint8_t edge, uintptr_t caller) {
     return;
   }
   if (current == kStopped) {
-    count(&mapped->dropped_full);
+    count(offsetof(struct header, dropped_full));
     return;
   }
   if (current != kRecording) return;
   int failed = 0;
   const uint64_t now = direct_clock(&failed);
   if (failed) {
-    count(&mapped->clock_errors);
+    count(offsetof(struct header, clock_errors));
     return;
   }
   if (atomic_flag_test_and_set_explicit(&busy, memory_order_acquire)) {
-    count(&mapped->dropped_contended);
+    count(offsetof(struct header, dropped_contended));
     return;
   }
   if (thread_id == 0) thread_id = (uint32_t)gettid();
@@ -307,7 +324,7 @@ static void observe(uint16_t id, uint8_t edge, uintptr_t caller) {
     records[used] = (struct record){now, thread_id, id, edge, 0};
     __atomic_store_n(&mapped->records, used + 1, __ATOMIC_RELEASE);
   } else {
-    count(&mapped->dropped_full);
+    count(offsetof(struct header, dropped_full));
     atomic_store_explicit(&mode, kStopped, memory_order_relaxed);
   }
   atomic_flag_clear_explicit(&busy, memory_order_release);

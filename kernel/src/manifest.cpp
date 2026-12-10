@@ -20,6 +20,13 @@
 #include "sha256.hpp"
 #include "virtual_time.hpp"
 
+// require_object, require_array and require_value return the json they are
+// given, never their context string. GCC 13 cannot see this: it reports each
+// call with a temporary context string as a possibly dangling reference.
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 13
+#pragma GCC diagnostic ignored "-Wdangling-reference"
+#endif
+
 namespace sil {
 
 using nlohmann::json;
@@ -106,10 +113,10 @@ class RepeatedKeyCheck {
   bool operator()(int, json::parse_event_t event, json &parsed) {
     switch (event) {
       case json::parse_event_t::object_start:
-        containers_.push_back({true});
+        containers_.push_back({true, {}, {}});
         break;
       case json::parse_event_t::array_start:
-        containers_.push_back({false});
+        containers_.push_back({false, {}, {}});
         break;
       case json::parse_event_t::key:
         add_key(parsed.get_ref<const std::string &>());

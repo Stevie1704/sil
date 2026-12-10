@@ -156,7 +156,11 @@ static void corrupt_header(void) {
   const char *session = getenv("SIL_SOURCE_SCOPE_SESSION");
   const char *fd = session ? strstr(session, "fd=") : NULL;
   const uint32_t flags = 1;
-  if (fd != NULL) (void)pwrite(atoi(fd + 3), &flags, sizeof flags, 36);
+  if (fd == NULL) return;
+  /* A failed write leaves the header valid, and the test that asks for the
+   * corruption then fails on the capture it reads. */
+  const ssize_t written = pwrite(atoi(fd + 3), &flags, sizeof flags, 36);
+  (void)written;
 }
 
 /* Fill the file system of `path`, leaving no block for other writers. */

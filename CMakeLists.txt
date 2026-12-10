@@ -46,6 +46,18 @@ target_include_directories(mcap_headers INTERFACE ${mcap_SOURCE_DIR}/cpp/mcap/in
 target_compile_definitions(mcap_headers INTERFACE
   MCAP_COMPRESSION_NO_LZ4 MCAP_COMPRESSION_NO_ZSTD)
 
+# Third-party headers are system includes, so the warnings below report only
+# the project's own code. (FetchContent's SYSTEM option needs CMake 3.25.)
+foreach(third_party nlohmann_json mcap_headers)
+  get_target_property(includes ${third_party} INTERFACE_INCLUDE_DIRECTORIES)
+  set_property(TARGET ${third_party} PROPERTY
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${includes}")
+endforeach()
+
+# Every project target below. CI adds -DCMAKE_COMPILE_WARNING_AS_ERROR=ON; a
+# user or release build does not, so a newer compiler cannot fail it (#438).
+add_compile_options(-Wall -Wextra)
+
 # Build-tree paths are consumed by Manifests, tests, and developer commands.
 # Keep them stable when targets are defined in subdirectories.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
