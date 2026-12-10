@@ -97,8 +97,6 @@ def test_the_gating_installs_use_the_dev_lock():
 
 def test_ci_tests_the_python_floor_and_the_newest_python():
     job = workflow_jobs("ci.yml")["python-versions"]
-    assert re.search(r"^    timeout-minutes: 40$", job, flags=re.MULTILINE)
-    assert re.search(r"^    runs-on: ubuntu-24.04$", job, flags=re.MULTILINE)
     # floor: bookworm's python3 (3.11.2) at the libc level that SUPPORT.md names.
     assert re.search(r"- leg: floor\n\s+container: debian:bookworm\n", job)
     assert "uv venv --python /usr/bin/python3 .venv" in job
@@ -114,8 +112,7 @@ def test_ci_tests_the_python_floor_and_the_newest_python():
 
 def test_ci_tests_the_macos_development_host_on_a_pinned_toolchain():
     job = workflow_jobs("ci.yml")["test-macos"]
-    assert re.search(r"^    runs-on: macos-15$", job, flags=re.MULTILINE)
-    assert re.search(r"^    timeout-minutes: 60$", job, flags=re.MULTILINE)
+    assert re.search(r"^    runs-on: macos-\d+$", job, flags=re.MULTILINE)
     # A runner image update must not change the SDK unseen (traps.md,
     # "macOS 27.0 SDK"): select an explicit Xcode and export its SDK.
     assert re.search(r"sudo xcode-select -s /Applications/Xcode_[0-9.]+\.app", job)

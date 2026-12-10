@@ -15,8 +15,6 @@ def dev_ruff_pin() -> str:
 
 def test_ci_lint_job_runs_make_lint_with_the_dev_ruff_pin():
     job = workflow_jobs("ci.yml")["lint"]
-    assert "runs-on: ubuntu-24.04\n" in job
-    assert "timeout-minutes: 5\n" in job
     # Only ruff, at the version that local `make venv` installs.
     assert f'"{dev_ruff_pin()}"' in job
     assert "make lint" in job

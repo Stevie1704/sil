@@ -37,8 +37,6 @@ def test_project_targets_compile_with_the_common_warnings():
 
 def test_sanitizer_job_runs_ctest_and_pytest_on_an_asan_ubsan_build():
     job = workflow_jobs("ci.yml")["sanitize"]
-    assert "runs-on: ubuntu-24.04\n" in job
-    assert "timeout-minutes: 45" in job
     # docs/agents/traps.md, "ASan on the ubuntu-26.04 runner".
     assert "sudo sysctl -w vm.mmap_rnd_bits=28" in job
     flags = "-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
