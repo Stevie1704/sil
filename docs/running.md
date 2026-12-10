@@ -323,6 +323,11 @@ Compatibility notes:
   error.
 - #432: a failed `read` on the pipes of a Process participant was reported as
   `exit`, although the child could still run. Now it is a `run` failure.
+- A failed `poll`, or a failed `read` of stdout, while the runner waits for a
+  Process participant to exit after `shutdown` was tried again or ignored.
+  Now it is a `run` failure, for example `participant 'controller': read
+  stdout failed during shutdown after Step 0 at virtual time 0 ns: Bad file
+  descriptor`.
 
 The runner reads the stderr of each Process participant through a pipe. It
 writes what it reads to its own stderr unchanged, and keeps only the tail for

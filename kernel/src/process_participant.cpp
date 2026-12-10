@@ -1167,7 +1167,7 @@ ChildProcessGroup ProcessParticipant::send_shutdown() {
 
 ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
     ChildProcessGroup &group,
-    const std::optional<Clock::time_point> &deadline) {
+    const std::optional<Clock::time_point> &deadline, FailedCall &failed) {
   for (;;) {
     if (group.exited()) return ExitWait::Exited;
     if (run_interrupted()) return ExitWait::Interrupted;
@@ -1185,19 +1185,31 @@ ProcessParticipant::ExitWait ProcessParticipant::wait_for_exit(
     pollfd descriptors[2] = {{child_stdout_, POLLIN, 0},
                              {child_stderr_, POLLIN, 0}};
     const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
-    if (ready <= 0) continue;
-    if (descriptors[0].revents != 0) discard_stdout();
+    if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
+    if (ready < 0) {
+      failed = {"poll", errno};
+      return ExitWait::Failed;
+    }
+    if (descriptors[0].revents != 0) {
+      if (const int error = discard_stdout()) {
+        failed = {"read stdout", error};
+        return ExitWait::Failed;
+      }
+    }
     if (descriptors[1].revents != 0) drain_stderr();
   }
 }
 
-void ProcessParticipant::discard_stdout() {
+int ProcessParticipant::discard_stdout() {
   // One read for each poll that reports stdout ready. The stdout pipe blocks,
   // so a second read would wait for a child that keeps stdout open, and the
   // deadline and the signal check would stop. EINTR goes back to the poll.
   char buf[4096];
   const ssize_t n = read(child_stdout_, buf, sizeof buf);
-  if (n <= 0 && !(n < 0 && errno == EINTR)) close_stdout();
+  if (n == 0) close_stdout();
+  if (n >= 0 || errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+    return 0;
+  return errno;
 }
 
 void ProcessParticipant::close_stdout() {
@@ -1230,29 +1242,36 @@ void ProcessParticipant::release_child(ChildProcessGroup &group) {
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
   reject_unrequested_output();
-  const ShutdownExit ended = stop_child();
-  check_shutdown_exit(ended.waited, ended.wait_status);
+  check_shutdown_exit(stop_child());
 }
 
 ProcessParticipant::ShutdownExit ProcessParticipant::stop_child() {
   // The bound starts before the shutdown line, as a Step deadline does.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
-  const ExitWait waited = wait_for_exit(group, deadline);
+  FailedCall failed;
+  const ExitWait waited = wait_for_exit(group, deadline, failed);
   close_stdout();
   // The child already had its time: a late child is ended at once.
   const int wait_status = waited == ExitWait::Exited ? group.terminate()
                                                      : group.escalate();
   release_child(group);
-  return {waited, wait_status};
+  return {waited, wait_status, failed};
 }
 
-void ProcessParticipant::check_shutdown_exit(ExitWait waited,
-                                             int wait_status) {
+void ProcessParticipant::check_shutdown_exit(const ShutdownExit &ended) {
+  const ExitWait waited = ended.waited;
+  const int wait_status = ended.wait_status;
   if (waited == ExitWait::Interrupted)
     throw RunError(run_interrupt_message());
   const std::string after_step =
       steps_sent_ == 0 ? "" : " after " + last_step();
+  if (waited == ExitWait::Failed)
+    throw failure(FailureCategory::Run,
+                  "participant '" + name_ + "': " + ended.failed.call +
+                      " failed during shutdown" + after_step + ": " +
+                      std::strerror(ended.failed.error),
+                  wait_status);
   if (waited == ExitWait::TimedOut)
     throw failure(FailureCategory::Timeout,
                   "participant '" + name_ + "' did not exit within " +

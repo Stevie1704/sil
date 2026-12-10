@@ -59,24 +59,34 @@ class ProcessParticipant {
   int terminate_child();
 
   // How the bounded wait of `shutdown` for the direct child ended.
-  enum class ExitWait { Exited, TimedOut, Interrupted };
+  // Failed: a system call of the wait failed; the child gets no more time.
+  enum class ExitWait { Exited, TimedOut, Interrupted, Failed };
+  // The system call that ended the wait with ExitWait::Failed, and its errno.
+  struct FailedCall {
+    const char *call = nullptr;
+    int error = 0;
+  };
   struct ShutdownExit {
     ExitWait waited;
     int wait_status;
+    FailedCall failed;
   };
   // Sends `shutdown`, waits for the child within the deadline, then reaps
   // the group and releases the child's resources.
   ShutdownExit stop_child();
   // Throws the failure for an interrupted wait, a missed deadline, a non-zero
   // exit status or a signal. A clean exit returns.
-  void check_shutdown_exit(ExitWait waited, int wait_status);
+  void check_shutdown_exit(const ShutdownExit &ended);
   // Writes the shutdown line, best effort, and closes the child's stdin.
   ChildProcessGroup send_shutdown();
   // Waits for the direct child to exit until `deadline`, or without a limit.
   // Discards the child's stdout and drains its stderr while it waits.
   ExitWait wait_for_exit(ChildProcessGroup &group,
-                         const std::optional<Clock::time_point> &deadline);
-  void discard_stdout();
+                         const std::optional<Clock::time_point> &deadline,
+                         FailedCall &failed);
+  // Reads stdout once and drops the bytes. Closes it at end of file. Returns
+  // the errno of a failed read, or 0.
+  int discard_stdout();
   // Closes the runner's end of the child's stdout. Call it before the group
   // is reaped.
   void close_stdout();

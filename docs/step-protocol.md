@@ -333,14 +333,22 @@ kernel sends SIGTERM to the child, then SIGKILL if the child does not exit.
 That Run fails with category `timeout`. The failure report names the
 participant, its last Step, and the signal that ended it. A child that exits
 nonzero, or dies on a signal that the kernel did not send, stays category
-`exit`.
+`exit`. The kernel reads stdout one time for each `poll` that shows data, so a
+child that writes and keeps stdout open cannot stop the wait. A failed `poll`,
+or a failed `read` of stdout, ends the wait at once. The kernel then ends the
+child as for an expired bound, and the Run fails with category `run`. The
+message names the call and its system error, for example `participant 'x':
+read stdout failed during shutdown after Step 9 at virtual time 9 ns: Bad
+file descriptor`.
 
 Compatibility (#428): before, the kernel closed stdout at once and gave the
 child about 2 s, then sent SIGTERM, and reported that signal as category
 `exit`. A conforming participant that exits within 2 s behaves as before. A
 slower participant that failed before now passes. Without
 `--participant-timeout-ms`, a participant that never exits now hangs the Run,
-as a hung Step does, instead of failing after about 3 s.
+as a hung Step does, instead of failing after about 3 s. A failed `poll` or
+`read` during the wait was tried again or ignored; now it fails the Run with
+category `run`.
 
 On a failure path, for example after a missed Step deadline or an unexpected
 exit, the Run already failed: the child gets a short fixed grace, then

@@ -17,6 +17,7 @@ from toys import add_slow_subscriber, toy_manifest
 
 
 FAILURE_MODES = ROOT / "tests" / "participants" / "failure_modes.py"
+TIMEOUT_PARTICIPANT = ROOT / "tests" / "participants" / "timeout.py"
 
 # A 10 ms Step period, so the failing Step at 30 ms is Step index 3.
 STEP_PERIOD_NS = 10_000_000
@@ -400,6 +401,33 @@ def test_stdout_read_failure_names_the_step_and_the_errno_text(
     assert report["step_index"] == 1
     assert report["virtual_time_ns"] == STEP_PERIOD_NS
     assert "exited unexpectedly" not in proc.stderr
+
+
+def test_stdout_read_failure_during_shutdown_names_the_errno_text(
+    sil_run, build_dir, tmp_path
+):
+    # The one Step of the Process participant is at 0 ns; the fixture breaks
+    # the read end at 5 ms. The child takes 3 s to exit after `shutdown`, so
+    # the shutdown wait reads the broken end before the child exits.
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        command=[sys.executable, str(TIMEOUT_PARTICIPANT), "slow-exit"],
+        step_period_ns=100_000_000,
+    )
+    manifest.add_native(
+        "breaker", library=str(build_dir / "stdout_breaker.silp"))
+    path = manifest.write(tmp_path / "shutdown_read.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["message"] == (
+        "participant 'controller': read stdout failed during shutdown after "
+        "Step 0 at virtual time 0 ns: Bad file descriptor")
+    assert report["category"] == "run"
+    assert report["participant"] == "controller"
 
 
 def test_exec_failure_is_a_spawn_failure_with_the_errno_text(
