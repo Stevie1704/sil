@@ -19,6 +19,7 @@ from typing import Iterator, NamedTuple
 from mcap.exceptions import McapError
 from mcap.reader import make_reader
 
+from sil import strict_json
 from sil.recording import MCAP_MAGIC, read_manifest_hash, stored_messages
 from sil.visualization.interchange import SOURCE_ENCODING
 
@@ -189,7 +190,7 @@ def completeness(recording: Source) -> dict:
              "note": "Message coverage does not prove Run completion"}
     sidecar = recording.path.with_name(recording.path.name + ".provenance.json")
     try:
-        document = json.loads(sidecar.read_text())
+        document = strict_json.loads(sidecar.read_text())
         # Schema 1 has only a digest or null. Under schema 2 only a calculated
         # digest binds: an omitted one does not say which file this Run wrote.
         digest = document["recording"]

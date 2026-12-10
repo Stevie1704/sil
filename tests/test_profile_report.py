@@ -156,6 +156,29 @@ def test_not_finite_json_is_rejected_by_the_parser():
         parse_profile_report(text)
 
 
+def test_an_overflowing_number_is_rejected_by_the_parser():
+    # json.loads reads 1e999 as infinity, which NaN checks do not see.
+    document = json.loads((FIXTURES / "cpu-complete.json").read_text())
+    document["capture"]["sampling"]["frequency_hz"] = "OVERFLOW"
+    text = json.dumps(document).replace('"OVERFLOW"', "1e999")
+
+    with pytest.raises(ProfileReportError, match=(
+            "^profile report: number overflow parsing '1e999' "
+            "at '/capture/sampling/frequency_hz'$")):
+        parse_profile_report(text)
+
+
+def test_a_repeated_key_is_rejected_by_the_parser():
+    text = (FIXTURES / "cpu-complete.json").read_text().replace(
+        '"activation_correlation": {', '"activation_correlation": {'
+        '"kind": "requested", ', 1)
+
+    with pytest.raises(ProfileReportError, match=(
+            "^profile report: object '/activation_correlation' repeats key "
+            "'kind'$")):
+        parse_profile_report(text)
+
+
 def test_a_non_object_is_rejected():
     assert validate_profile_report([]) == [
         "not a sil_profile_report document"]

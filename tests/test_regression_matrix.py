@@ -268,7 +268,8 @@ def test_an_interrupted_matrix_terminates_its_run_process_trees(
     ("no guard", [{"name": "a", "timeout_s": None}], "timeout_s"),
     ("no lock", [{"name": "a", "expect_lock": None}], "expect_lock"),
     ("bad name", [{"name": "../a"}], "must be letters"),
-    ("infinite guard", [{"name": "a", "timeout_s": 1e999}], "timeout_s"),
+    ("infinite guard", [{"name": "a", "timeout_s": 1e999}],
+     "cases.json: invalid literal 'Infinity'"),
 ])
 def test_a_malformed_case_list_is_refused(bundles, runtime, tmp_path,
                                           problem, cases, expected):
@@ -282,6 +283,25 @@ def test_a_malformed_case_list_is_refused(bundles, runtime, tmp_path,
 
     assert proc.returncode == 2
     assert expected in proc.stderr
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ('{"sil_matrix": 1', '{"sil_matrix": 1, "sil_matrix": 1',
+     "object '' repeats key 'sil_matrix'"),
+    ('"bundle": ', '"bundle": "elsewhere", "bundle": ',
+     "object '/cases/0' repeats key 'bundle'"),
+], ids=["top level", "inside a case"])
+def test_a_case_list_that_repeats_a_key_is_refused_before_any_case_runs(
+        bundles, runtime, tmp_path, old, new, expected):
+    # The kept value would run another bundle than the one written first.
+    listing = write_cases(tmp_path / "cases.json", [case(bundles, "library")])
+    listing.write_text(listing.read_text().replace(old, new, 1))
+
+    proc = sil_matrix(runtime, listing, "-o", tmp_path / "out")
+
+    assert proc.returncode == 2, proc.stderr
+    assert f"cases.json: {expected}" in proc.stderr
     assert not (tmp_path / "out").exists()
 
 

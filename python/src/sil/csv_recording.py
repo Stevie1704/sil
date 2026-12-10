@@ -58,6 +58,7 @@ from mcap.writer import LIBRARY_IDENTIFIER, CompressionType, Writer
 
 from sil import build_info
 from sil._schema_types import FORMATS, INT_RANGES
+from sil import strict_json
 from sil.manifest import Manifest, ManifestError
 
 MAPPING_VERSION = 1
@@ -243,13 +244,8 @@ def _sha256(data: bytes) -> str:
 
 def _parse_mapping(data: bytes, path: Path) -> _Mapping:
     try:
-        doc = json.loads(
-            data.decode("utf-8"),
-            parse_float=Decimal,
-            parse_constant=_non_finite_literal,
-            object_pairs_hook=_unique_keys,
-        )
-    except ConversionError as e:
+        doc = strict_json.loads(data.decode("utf-8"), parse_float=Decimal)
+    except strict_json.StrictViolation as e:
         raise ConversionError(f"mapping {str(path)!r}: {e}") from None
     except ValueError as e:  # also a number past Python's digit limit
         raise ConversionError(f"mapping {str(path)!r} is not valid JSON: {e}") from e
@@ -257,19 +253,6 @@ def _parse_mapping(data: bytes, path: Path) -> _Mapping:
         return _mapping(doc)
     except ConversionError as e:
         raise ConversionError(f"mapping {str(path)!r}: {e}") from None
-
-
-def _non_finite_literal(literal: str):
-    raise ConversionError(f"{literal} is not a finite number")
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    doc: dict = {}
-    for key, value in pairs:
-        if key in doc:
-            raise ConversionError(f"duplicate key {key!r}")
-        doc[key] = value
-    return doc
 
 
 def _object(value, context: str, required: set[str],

@@ -57,11 +57,19 @@ def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,
             return EXIT_USAGE
         recordings = [directory / f"run{i}.mcap" for i in (1, 2)]
         for mcap_path in recordings:
-            proc = subprocess.run(
-                [str(runner), str(manifest), "-o", str(mcap_path),
-                 *deadline_argument],
-                capture_output=True, text=True,
-            )
+            try:
+                proc = subprocess.run(
+                    [str(runner), str(manifest), "-o", str(mcap_path),
+                     *deadline_argument],
+                    capture_output=True, text=True,
+                )
+            except OSError as error:
+                # A runner that cannot start is an environment problem. Exit
+                # 2 is also an environment problem. `_exit_status` in
+                # matrix.py states this rule.
+                err.write(f"sil check: error: cannot start runner "
+                          f"{str(runner)!r}: {error.strerror}\n")
+                return EXIT_USAGE
             if proc.returncode != 0:
                 err.write(proc.stderr)
                 return proc.returncode

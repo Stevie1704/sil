@@ -9,6 +9,7 @@ reachable from a Run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -177,6 +178,18 @@ def test_a_malformed_lock_refuses_the_bundle(library_bundle, runtime):
     assert "is not a sil_bundle_lock 1" in proc.stderr
 
 
+def test_a_lock_that_repeats_a_key_refuses_the_bundle(library_bundle, runtime):
+    # The kept value would hide what the seal wrote first.
+    lock_path = library_bundle / "bundle.lock.json"
+    lock_path.write_text(lock_path.read_text().replace(
+        "{", '{"root": "/elsewhere", ', 1))
+
+    proc = sil_bundle(runtime, "verify", library_bundle)
+
+    assert proc.returncode == 2
+    assert "bundle.lock.json: object '' repeats key 'root'" in proc.stderr
+
+
 def test_an_unsealed_file_in_the_bundle_refuses_it(library_bundle, runtime):
     (library_bundle / "extra.py").write_text("")
 
@@ -301,6 +314,110 @@ def test_seal_refuses_an_undeclared_file_and_an_undeclared_path(
     assert f"library.json names {library_binary.resolve()}" in proc.stderr
 
 
+def library_naming(tmp_path, runtime, library_binary, replaced: str, text: str) -> Path:
+    """A library bundle whose Manifest names `text` where it named the
+    bundle file `replaced`."""
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    manifest = root / "library.json"
+    before = manifest.read_text()
+    old = json.dumps(str(root.resolve() / replaced))
+    assert old in before
+    manifest.write_text(before.replace(old, json.dumps(text)))
+    return root
+
+
+@pytest.mark.parametrize("text", [
+    "../shared/libfoo.so",
+    # The kernel opens the library at the lexically normal path, so the
+    # missing directory does not stop the escape.
+    "missing/../../shared/libfoo.so",
+])
+def test_seal_refuses_a_relative_library_path_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary, text):
+    (tmp_path / "shared").mkdir()
+    shutil.copyfile(library_binary, tmp_path / "shared" / "libfoo.so")
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", text)
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert f"library.json names {text}, which resolves outside the bundle" \
+        in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+def test_seal_refuses_a_library_key_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary):
+    # The Manifest of the #423 acceptance, written by hand. Seal reads every
+    # string of the Manifest, so the key need not be one the kernel knows.
+    (tmp_path / "shared").mkdir()
+    shutil.copyfile(library_binary, tmp_path / "shared" / "libfoo.so")
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    manifest = root / "library.json"
+    manifest.write_text(manifest.read_text().replace(
+        "{", '{"library": "../shared/libfoo.so", ', 1))
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert "library.json names ../shared/libfoo.so, which resolves outside the bundle" \
+        in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+@pytest.mark.parametrize("text", ["lib/libfoo.so", "sub/../lib/libfoo.so"])
+def test_seal_accepts_a_relative_library_path_inside_the_bundle(
+        tmp_path, runtime, library_binary, text):
+    root = library_naming(tmp_path, runtime, library_binary, "speed_filter.so", text)
+    (root / "lib").mkdir()
+    (root / "sub").mkdir()
+    shutil.copyfile(library_binary, root / "lib" / "libfoo.so")
+    declaration = root / "bundle.json"
+    document = json.loads(declaration.read_text())
+    document["artifacts"]["lib/libfoo.so"] = "target"
+    declaration.write_text(json.dumps(document))
+
+    sealed(runtime, root)
+
+
+def test_seal_refuses_a_relative_command_argument_that_leaves_the_bundle(
+        tmp_path, runtime, library_binary):
+    (tmp_path / "tool.py").write_text("")
+    root = library_naming(tmp_path, runtime, library_binary, "adapter.py", "../tool.py")
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert "library.json names ../tool.py, which resolves outside the bundle" \
+        in proc.stderr
+
+
+def test_seal_accepts_a_relative_path_to_a_declared_file(
+        tmp_path, runtime, library_binary):
+    (tmp_path / "shared").mkdir()
+    shared = tmp_path / "shared" / "libfoo.so"
+    shutil.copyfile(library_binary, shared)
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", "../shared/libfoo.so")
+    declaration = root / "bundle.json"
+    document = json.loads(declaration.read_text())
+    document["dependencies"]["files"].append(str(shared.resolve()))
+    declaration.write_text(json.dumps(document))
+
+    sealed(runtime, root)
+
+
+def test_seal_ignores_a_relative_path_that_names_no_file(
+        tmp_path, runtime, library_binary):
+    root = library_naming(tmp_path, runtime, library_binary,
+                          "speed_filter.so", "../shared/libfoo.so")
+
+    sealed(runtime, root)
+
+
 def test_seal_refuses_a_manifest_that_repeats_a_key(
         tmp_path, runtime, library_binary):
     # A path in a dropped first definition would not be checked.
@@ -316,6 +433,72 @@ def test_seal_refuses_a_manifest_that_repeats_a_key(
     assert "Manifest library.json: object '' repeats key 'epoch_ns'" in \
         proc.stderr
     assert not (root / "bundle.lock.json").exists()
+
+
+REPEATS = {
+    "top level": ("{", '{"runs": [], ', "object '' repeats key 'runs'"),
+    "inside a Run": ('"manifest": "library.json"',
+                     '"manifest": "library.json", "manifest": "library.json"',
+                     "object '/runs/0' repeats key 'manifest'"),
+}
+
+
+def repeat_a_declaration_key(root: Path, where: str) -> str:
+    """Write a repeated key into the declaration; the expected message."""
+    old, new, message = REPEATS[where]
+    declaration = root / "bundle.json"
+    declaration.write_text(declaration.read_text().replace(old, new, 1))
+    return f"bundle.json: {message}"
+
+
+@pytest.mark.parametrize("where", sorted(REPEATS))
+def test_seal_refuses_a_declaration_that_repeats_a_key(
+        tmp_path, runtime, library_binary, where):
+    # The kept value would hide what the author wrote first.
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    message = repeat_a_declaration_key(root, where)
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert message in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+@pytest.mark.parametrize("literal, shared", [
+    ("NaN", "invalid literal 'NaN'"),
+    ("1e999", "number overflow parsing '1e999'")])
+def test_seal_refuses_a_declaration_with_a_non_finite_number(
+        tmp_path, runtime, library_binary, literal, shared):
+    root = tmp_path / "library"
+    prepare.library(root, runtime, library_binary)
+    declaration = root / "bundle.json"
+    declaration.write_text(declaration.read_text().replace(
+        "{", f'{{"x": {literal}, ', 1))
+
+    proc = sil_bundle(runtime, "seal", root)
+
+    assert proc.returncode == 2, proc.stderr
+    assert f"bundle.json: {shared} at '/x'" in proc.stderr
+    assert not (root / "bundle.lock.json").exists()
+
+
+@pytest.mark.parametrize("where", sorted(REPEATS))
+def test_verify_refuses_a_sealed_declaration_that_repeats_a_key(
+        library_bundle, runtime, where):
+    # As a bundle that a release which accepted the repeat sealed.
+    message = repeat_a_declaration_key(library_bundle, where)
+    lock_path = library_bundle / "bundle.lock.json"
+    lock = json.loads(lock_path.read_text())
+    lock["contents_sha256"]["bundle.json"] = hashlib.sha256(
+        (library_bundle / "bundle.json").read_bytes()).hexdigest()
+    lock_path.write_text(json.dumps(lock))
+
+    proc = sil_bundle(runtime, "verify", library_bundle)
+
+    assert proc.returncode == 2, proc.stderr
+    assert message in proc.stderr
 
 
 def test_a_sealed_bundle_cannot_be_sealed_again(library_bundle, runtime):

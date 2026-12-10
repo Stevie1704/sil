@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import signal
@@ -54,7 +55,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from sil import manifest_json
+from sil import manifest_json, strict_json
+from sil.relative_path import is_inside
 from sil.compare import ContractError, RecordingError, compare, read_contract
 
 PROG = "sil bundle"
@@ -160,9 +162,11 @@ class Declaration:
 def read_declaration(root: Path) -> Declaration:
     path = root / DECLARATION
     try:
-        doc = json.loads(path.read_bytes())
+        doc = strict_json.loads(path.read_bytes())
     except OSError as error:
         raise Refusal(f"cannot read the declaration {path}: {error.strerror}")
+    except strict_json.StrictViolation as error:
+        raise Refusal(f"{path}: {error}")
     except ValueError as error:
         raise Refusal(f"{path} is not JSON: {error}")
     doc = _object(doc, DECLARATION,
@@ -253,8 +257,7 @@ def _artifacts(value) -> dict[str, str]:
     if not isinstance(value, dict) or not value:
         raise Refusal("artifacts must list every bundle file with its role")
     for name, role in value.items():
-        parts = Path(name).parts
-        if Path(name).is_absolute() or ".." in parts or not parts:
+        if not is_inside(name):
             raise Refusal(f"artifact {name!r} must be a path inside the bundle")
         if name in (DECLARATION, LOCK):
             raise Refusal(f"artifact {name!r} is the bundle's own index")
@@ -422,7 +425,10 @@ def _excluded(declaration: Declaration) -> list[str]:
 
 
 def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
-    """Absolute paths a Manifest names that the bundle does not account for."""
+    """Paths a Manifest names that the bundle does not account for.
+
+    A string names a path by the kernel rule: it is absolute or contains
+    `/`. A relative path resolves against the directory of its Manifest."""
     allowed = set(declaration.files)
     problems = []
     for run in declaration.runs:
@@ -434,12 +440,31 @@ def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
         except ValueError as error:
             raise Refusal(f"Manifest {run.manifest} is not JSON: {error}")
         for text in _strings_in(doc):
-            if not text.startswith("/") or not Path(text).exists():
+            path = _outside_path(text, manifest.parent, root)
+            if path is None:
                 continue
-            path = Path(text).resolve()
-            if not path.is_relative_to(root) and text not in allowed:
-                problems.append(f"{run.manifest} names {text}")
+            if text.startswith("/"):
+                if text not in allowed:
+                    problems.append(f"{run.manifest} names {text}")
+            elif str(path) not in allowed:
+                problems.append(
+                    f"{run.manifest} names {text}, which resolves outside the bundle")
     return problems
+
+
+def _outside_path(text: str, base: Path, root: Path) -> Path | None:
+    """The existing file outside `root` that `text` names from `base`, or
+    None when `text` names no path, no file, or a file inside `root`.
+
+    The kernel opens the executable and a native library at the lexically
+    normal path, and finds a command argument through the file system. The
+    role of `text` is not known here, so both forms are checked."""
+    if "/" not in text:
+        return None
+    for named in (Path(os.path.normpath(base / text)), base / text):
+        if named.exists() and not named.resolve().is_relative_to(root):
+            return named.resolve()
+    return None
 
 
 def _strings_in(value):
@@ -508,9 +533,11 @@ def _read_lock(root: Path, expected: str | None) -> dict:
     path = root / LOCK
     try:
         data = path.read_bytes()
-        lock = json.loads(data)
+        lock = strict_json.loads(data)
     except OSError:
         raise Refusal(f"{root} is not sealed: {LOCK} is missing; run `{PROG} seal`")
+    except strict_json.StrictViolation as error:
+        raise Refusal(f"{LOCK}: {error}")
     except ValueError as error:
         raise Refusal(f"{LOCK} is not JSON: {error}")
     if expected is not None and hashlib.sha256(data).hexdigest() != expected:

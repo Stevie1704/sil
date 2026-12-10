@@ -55,7 +55,7 @@ from mcap.exceptions import McapError
 from mcap.reader import make_reader
 from mcap.writer import LIBRARY_IDENTIFIER, CompressionType, Writer
 
-from sil import build_info
+from sil import build_info, strict_json
 from sil._schema_types import FORMATS, INT_RANGES, SIZES
 from sil.recording import record_mode
 
@@ -150,21 +150,12 @@ def _sha256(data: bytes) -> str:
 
 def _parse_window(data: bytes, path: Path) -> _Window:
     try:
-        doc = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
+        doc = strict_json.loads(data.decode("utf-8"))
         return _window(doc)
-    except WindowError as e:
+    except (WindowError, strict_json.StrictViolation) as e:
         raise WindowError(f"window {str(path)!r}: {e}") from None
     except ValueError as e:
         raise WindowError(f"window {str(path)!r} is not valid JSON: {e}") from e
-
-
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    doc: dict = {}
-    for key, value in pairs:
-        if key in doc:
-            raise WindowError(f"duplicate key {key!r}")
-        doc[key] = value
-    return doc
 
 
 def _window(doc) -> _Window:

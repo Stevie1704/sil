@@ -46,6 +46,7 @@ from can_fixture import (
 )
 from conftest import ROOT
 from sil.fmi import CoSimulation, FmuGroupParticipant, library_suffix, platform_directory
+from sil.fmi.cli import _arguments, _participant
 from sil.manifest import Manifest, SubscriberRoute
 from sil.participant import Input, ManifestError, ParticipantFailure
 from sil.testing import RunFailure, run_simulation
@@ -653,6 +654,50 @@ class TestGroupsRejectedBeforeStepping:
         participant = FmuGroupParticipant([], profile=CAN_PROFILE)
         with pytest.raises(ManifestError, match="at least one --instance"):
             participant.on_init(init_line({}, SCHEMAS))
+
+    def test_a_group_without_an_instance_names_the_declaration_form(self):
+        participant = FmuGroupParticipant([], profile=CAN_PROFILE)
+        with pytest.raises(ManifestError, match=re.escape("--instance <name> <path>")):
+            participant.on_init(init_line({}, SCHEMAS))
+
+    def test_a_participant_with_neither_fmu_nor_group_names_the_declaration_form(self):
+        rejection = _participant(_arguments([]))
+        with pytest.raises(ManifestError, match=re.escape("--instance <name> <path>")):
+            rejection.on_init(init_line({}, SCHEMAS))
+
+    @pytest.mark.parametrize("argv", [
+        ["--connect", "node1.CanChannel=bus.Node1"],
+        ["--bus-profile", CAN_PROFILE],
+    ], ids=["connect", "bus-profile"])
+    def test_a_group_option_without_an_instance_names_the_declaration_form(self, argv):
+        rejection = _participant(_arguments(argv))
+        with pytest.raises(ManifestError, match=re.escape(
+                f"{argv[0]} describes a group of connected FMUs")) as raised:
+            rejection.on_init(init_line({}, SCHEMAS))
+        assert "--instance <name> <path>" in str(raised.value)
+
+    @pytest.mark.parametrize("name,reason", [
+        ("a/b", "carries a '/'"),
+        ("..", "carries a '.'"),
+    ])
+    def test_an_instance_name_that_is_not_one_path_component(self, name, reason):
+        participant = FmuGroupParticipant(
+            [(name, "x.fmu")], profile=CAN_PROFILE
+        )
+        with pytest.raises(ManifestError, match=re.escape(f"instance {name!r} {reason}")):
+            participant.on_init(init_line({}, SCHEMAS))
+
+    def test_an_absolute_instance_name_creates_no_directory_outside_the_extraction(
+        self, tmp_path
+    ):
+        escape = tmp_path / "escape"
+        participant = FmuGroupParticipant(
+            [(str(escape), "x.fmu")], profile=CAN_PROFILE
+        )
+        with pytest.raises(ManifestError, match=re.escape(
+                f"instance {str(escape)!r} carries a '/'")):
+            participant.on_init(init_line({}, SCHEMAS))
+        assert not escape.exists()
 
     @pytest.mark.parametrize("name", ["absent.fmu", "not-an-archive.fmu"])
     def test_an_unreadable_archive_names_the_instance_that_declared_it(

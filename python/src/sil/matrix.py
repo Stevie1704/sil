@@ -56,6 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from sil import strict_json
 from sil.bundle import EXIT_FAIL, EXIT_REFUSED, SUMMARY, _NAME, Refusal, file_sha256
 
 PROG = "sil bundle matrix"
@@ -92,9 +93,11 @@ class Case:
 
 def read_cases(path: Path) -> tuple[Case, ...]:
     try:
-        doc = json.loads(path.read_bytes())
+        doc = strict_json.loads(path.read_bytes())
     except OSError as error:
         raise Refusal(f"cannot read the case list {path}: {error.strerror}")
+    except strict_json.StrictViolation as error:
+        raise Refusal(f"{path}: {error}")
     except ValueError as error:
         raise Refusal(f"{path} is not JSON: {error}")
     if not isinstance(doc, dict) or doc.keys() != {"sil_matrix", "cases"}:

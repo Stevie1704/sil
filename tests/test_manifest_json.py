@@ -31,3 +31,10 @@ def test_a_repeated_key_is_a_value_error():
 
 def test_bytes_with_a_byte_order_mark_load():
     assert manifest_json.loads(b'\xef\xbb\xbf{"a": 1}') == {"a": 1}
+
+
+def test_a_lone_surrogate_is_refused_before_a_repeated_key():
+    # As before #421. sil-run reports the first defect in the text, and here
+    # the lone surrogate comes first.
+    with pytest.raises(manifest_json.LoneSurrogate):
+        manifest_json.loads('{"a": "\\ud800", "b": 1, "b": 2}')

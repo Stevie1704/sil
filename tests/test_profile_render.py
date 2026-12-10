@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from profile_sets import artifact_set, fixture, samples_document
+from profile_sets import artifact_set, fixture, samples_document, seal
 from test_diagnostics_html import Page
 
 
@@ -440,6 +440,49 @@ def test_a_missing_or_foreign_file_is_a_usage_error(tmp_path, damage,
 
     assert proc.returncode == 2
     assert message in proc.stderr
+    assert not (tmp_path / "report.html").exists()
+
+
+def test_a_listed_file_that_repeats_a_key_is_a_usage_error(tmp_path):
+    profile = artifact_set(tmp_path / "set", "cpu-complete.json")
+    samples = profile.parent / "cpu" / "samples.json"
+    samples.write_text(samples.read_text().replace(
+        "{", '{"sil_profile_cpu_samples": 1, ', 1))
+    seal(profile.parent)
+
+    proc = render([str(profile), "--html", "report.html"], tmp_path)
+
+    assert proc.returncode == 2
+    assert ("'cpu/samples.json': object '' repeats key "
+            "'sil_profile_cpu_samples'") in proc.stderr
+    assert not (tmp_path / "report.html").exists()
+
+
+def test_an_empty_artifact_path_is_a_usage_error(tmp_path):
+    # The empty path names the profile directory, not a file in it.
+    report = fixture("cpu-complete.json")
+    report["artifacts"][0]["path"] = ""
+    profile = artifact_set(tmp_path / "set", "cpu-complete.json",
+                           report=report)
+
+    proc = render([str(profile), "--html", "report.html"], tmp_path)
+
+    assert proc.returncode == 2
+    assert ("artifacts[0].path: not a relative path inside the profile "
+            "directory") in proc.stderr
+    assert not (tmp_path / "report.html").exists()
+
+
+def test_an_empty_samples_file_path_is_a_usage_error(tmp_path):
+    report = fixture("cpu-complete.json")
+    report["capture"]["samples_file"] = ""
+    profile = artifact_set(tmp_path / "set", "cpu-complete.json",
+                           report=report)
+
+    proc = render([str(profile), "--html", "report.html"], tmp_path)
+
+    assert proc.returncode == 2
+    assert "'' is not inside the profile directory" in proc.stderr
     assert not (tmp_path / "report.html").exists()
 
 

@@ -2,12 +2,15 @@
 import hashlib
 import json
 import platform
+import re
 import struct
+import zipfile
 from pathlib import Path
 
 import pytest
 from sil.fmi.archive import Extraction
 from sil.manifest import Manifest
+from sil.participant import ManifestError
 
 FIXTURES = Path(__file__).parent / "fixtures/pythonfmu3"
 linux_fmu = pytest.mark.skipif(
@@ -26,6 +29,32 @@ def test_absent_resources_have_no_path(tmp_path):
     assert Extraction.resource_path(tmp_path) is None
     (tmp_path / "resources").mkdir()
     assert Extraction.resource_path(tmp_path) == tmp_path / "resources"
+
+
+@pytest.fixture
+def extraction(tmp_path):
+    made = Extraction(tmp_path)
+    yield made
+    made.cleanup()
+
+
+def _archive(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>")
+    return path
+
+
+def test_an_instance_directory_that_already_exists_is_a_manifest_error(tmp_path, extraction):
+    archive = _archive(tmp_path / "node.fmu")
+    extraction.unpack(archive, "node")
+    with pytest.raises(ManifestError, match="of instance 'node'"):
+        extraction.unpack(archive, "node")
+
+
+def test_an_instance_directory_that_cannot_be_made_is_a_manifest_error(tmp_path, extraction):
+    archive = _archive(tmp_path / "node.fmu")
+    with pytest.raises(ManifestError, match="of instance 'a/b'"):
+        extraction.unpack(archive, "a/b")
 
 
 @linux_fmu
@@ -79,3 +108,41 @@ def test_group_wires_the_archives_resource_directory(monkeypatch, tmp_path):
     instance = terminals.Instance("resource-handoff", ModelDescription.read(tmp_path))
     instance.instantiate(tmp_path, [])
     assert received == [tmp_path / "resources"]
+
+
+def _patched(path: Path, method: int, *, offsets: tuple[int, int], value: int) -> Path:
+    """An archive of one member whose header field at `offsets` (local,
+    central) is `value`."""
+    with zipfile.ZipFile(path, "w", compression=method) as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>" * 64)
+    data = bytearray(path.read_bytes())
+    local, central = data.find(b"PK\x03\x04"), data.find(b"PK\x01\x02")
+    struct.pack_into("<H", data, local + offsets[0], value)
+    struct.pack_into("<H", data, central + offsets[1], value)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _corrupt(path: Path) -> Path:
+    """A deflated member whose compressed data is not a deflate stream."""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>" * 64)
+    data = bytearray(path.read_bytes())
+    start = data.find(b"PK\x03\x04") + 30 + len("modelDescription.xml")
+    data[start] = 0xFF  # BTYPE 11: a reserved block type
+    path.write_bytes(bytes(data))
+    return path
+
+
+@pytest.mark.parametrize("make", [
+    # Compression method 99 (AES) is one the standard library cannot read.
+    lambda path: _patched(path, zipfile.ZIP_STORED, offsets=(8, 10), value=99),
+    # General purpose flag bit 0: the member is encrypted.
+    lambda path: _patched(path, zipfile.ZIP_STORED, offsets=(6, 8), value=1),
+    _corrupt,
+], ids=["unsupported-compression", "encrypted", "corrupt-data"])
+def test_an_unreadable_member_is_a_manifest_error(tmp_path, extraction, make):
+    archive = make(tmp_path / "node.fmu")
+    prefix = f"cannot read FMU '{archive}' of instance 'node': "
+    with pytest.raises(ManifestError, match="^" + re.escape(prefix)):
+        extraction.unpack(archive, "node")

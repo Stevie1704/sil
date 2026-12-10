@@ -23,6 +23,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
+from sil import strict_json
 from sil.diagnostics_shape import BENCHMARK_REPORT, RUN_REPORT, shape_errors
 
 RUN_REPORT_KEY = "sil_run_diagnostics"
@@ -76,12 +77,10 @@ def load_report(path: Path) -> dict[str, Any]:
 
 def parse_report(text: str, *, source: str = "report") -> dict[str, Any]:
     """Parse and validate either report type; raise ReportError if invalid."""
-
-    def reject_constant(name: str) -> None:
-        raise ReportError(f"{source}: JSON contains {name}")
-
     try:
-        document = json.loads(text, parse_constant=reject_constant)
+        document = strict_json.loads(text)
+    except strict_json.StrictViolation as error:
+        raise ReportError(f"{source}: {error}") from error
     except json.JSONDecodeError as error:
         raise ReportError(f"{source}: not valid JSON: {error}") from error
     if isinstance(document, dict) and BENCHMARK_REPORT_KEY in document:

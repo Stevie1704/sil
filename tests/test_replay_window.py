@@ -259,7 +259,24 @@ class TestRanges:
 
     def test_a_duplicate_key_is_rejected(self, tmp_path, source):
         text = json.dumps(window())[:-1] + ', "end_ns": 40000000}'
-        assert "duplicate key 'end_ns'" in rejected(tmp_path, source, text)
+        assert "object '' repeats key 'end_ns'" in rejected(
+            tmp_path, source, text)
+
+    def test_a_nested_duplicate_key_names_its_object(self, tmp_path, source):
+        text = json.dumps(window(source_time_fields={"a": []}))
+        text = text.replace('{"a": []}', '{"a": [], "a": []}')
+        assert "object '/source_time_fields' repeats key 'a'" in rejected(
+            tmp_path, source, text)
+
+    @pytest.mark.parametrize("literal, shared", [
+        ("NaN", "invalid literal 'NaN'"),
+        ("1e999", "number overflow parsing '1e999'")])
+    def test_a_non_finite_number_is_rejected(self, tmp_path, source, literal,
+                                             shared):
+        text = json.dumps(window())[:-1] + f', "max_gap_ns": {literal}}}'
+        path = tmp_path / "window.json"
+        assert rejected(tmp_path, source, text) == \
+            f"window {str(path)!r}: {shared} at '/max_gap_ns'"
 
 
 class TestCoverage:

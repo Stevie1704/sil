@@ -159,6 +159,24 @@ class TestRejections:
         with pytest.raises(ReportError, match="NaN"):
             parse_report(text)
 
+    def test_an_overflowing_number_is_rejected(self):
+        # json.loads reads 1e999 as infinity, which NaN checks do not see.
+        text = (FIXTURES / "run-success.json").read_text().replace(
+            '"mean_ns": ', '"mean_ns": 1e999, "was": ', 1
+        )
+        with pytest.raises(ReportError, match=(
+                "^report: number overflow parsing '1e999' "
+                "at '/observational/tasks/0/timing/mean_ns'$")):
+            parse_report(text)
+
+    def test_a_repeated_key_is_rejected(self):
+        text = (FIXTURES / "run-success.json").read_text().replace(
+            '"artifacts": {', '"artifacts": {"recording": null, ', 1
+        )
+        with pytest.raises(ReportError, match=(
+                "^report: object '/artifacts' repeats key 'recording'$")):
+            parse_report(text)
+
     def test_corrupt_json_is_rejected(self, tmp_path: Path):
         path = tmp_path / "corrupt.json"
         path.write_text('{"sil_run_diagnostics": 1,')

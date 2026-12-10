@@ -589,6 +589,20 @@ class TestTheCommand:
         assert main([str(FEEDTHROUGH), "--mapping", str(path)]) == EXIT_USAGE
         assert message in capsys.readouterr().err
 
+    @pytest.mark.parametrize("document, problem", [
+        ('{"sil_fmi_mapping": 1, "sil_fmi_mapping": 1, "schemas": {}, '
+         '"channels": {}}', "object '' repeats key 'sil_fmi_mapping'"),
+        ('{"sil_fmi_mapping": 1, "schemas": {}, "channels": {}, "x": NaN}',
+         "invalid literal 'NaN'"),
+    ])
+    def test_a_mapping_document_that_is_not_strict_json(
+        self, tmp_path, capsys, document, problem
+    ):
+        path = tmp_path / "mapping.json"
+        path.write_text(document)
+        assert main([str(FEEDTHROUGH), "--mapping", str(path)]) == EXIT_USAGE
+        assert f"mapping {str(path)!r}: {problem}" in capsys.readouterr().err
+
     def test_an_absent_mapping_document(self, tmp_path, capsys):
         missing = tmp_path / "absent.json"
         assert main([str(FEEDTHROUGH), "--mapping", str(missing)]) == EXIT_USAGE

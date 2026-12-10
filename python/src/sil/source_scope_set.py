@@ -14,9 +14,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
+from sil import strict_json
 from sil.diagnostics_shape import (
     COUNT, INTEGER, NUMBER, TEXT, Shape, items, maybe, members, one_of,
     shape_errors,
@@ -24,6 +25,7 @@ from sil.diagnostics_shape import (
 from sil.profile_navigation import check_selection, selected, selection_label
 from sil.profile_set import ProfileSetError, decimal_text, read_bounded
 from sil.recording import MCAP_MAGIC
+from sil.relative_path import is_inside
 from sil.source_scope_decode import (
     ACTIVATION_REASONS, CALLS_KEY, LOSS_KEYS, MAGIC, MAP_KEY,
     OBSERVATIONS_KEY,
@@ -113,11 +115,10 @@ CALLS = members({
 
 
 def _json(data: bytes, name: str) -> Any:
-    def reject_constant(constant: str) -> None:
-        raise ProfileSetError(f"'{name}' contains {constant}")
-
     try:
-        return json.loads(data.decode("utf-8"), parse_constant=reject_constant)
+        return strict_json.loads(data.decode("utf-8"))
+    except strict_json.StrictViolation as error:
+        raise ProfileSetError(f"'{name}': {error}") from error
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ProfileSetError(f"'{name}' is not valid JSON: {error}") from error
 
@@ -137,10 +138,14 @@ def _versioned(document: Any, key: str, shape: Shape | None,
 
 
 def is_scope_report(path: Path) -> bool:
-    """True when `path` holds a document with the scope report's key."""
+    """True when `path` holds a document with the scope report's key.
+
+    Only the top-level key decides, so `load_scope_set` reports every other
+    defect, a repeated key included. The probe reads nothing else from the
+    document, so a lenient parse is enough."""
     try:
-        document = _json(read_bounded(Path(path), str(path)), str(path))
-    except (OSError, ProfileSetError):
+        document = json.loads(read_bounded(Path(path), str(path)))
+    except (OSError, ProfileSetError, ValueError, RecursionError):
         return False
     return isinstance(document, dict) and REPORT_KEY in document
 
@@ -191,10 +196,9 @@ def select_scope_activations(scope_set: ScopeSet, *, participant=None,
 
 
 def _inside(directory: Path, name: str) -> Path:
-    relative = PurePosixPath(name)
-    if relative.is_absolute() or ".." in relative.parts:
+    if not is_inside(name):
         raise ProfileSetError(f"'{name}' is not inside the capture directory")
-    return directory / relative
+    return directory / name
 
 
 def _check_artifact(directory: Path, artifact: dict) -> dict | None:
