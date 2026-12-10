@@ -58,13 +58,38 @@ def test_every_workflow_job_has_a_time_limit(path: Path):
     assert jobs_without_timeout(workflow) == []
 
 
+def pinned_label(label: str) -> bool:
+    label = re.sub(r"\s+#.*$", "", label)
+    return "${{" not in label and not label.endswith("-latest")
+
+
+def matrix_values(job: str, key: str) -> list[str]:
+    """The values of the matrix key `key`, from `key: value` or `key: [a, b]`."""
+    values = []
+    for value in re.findall(rf"^\s+(?:-\s+)?{re.escape(key)}:\s+(.+?)\s*$", job,
+                            flags=re.MULTILINE):
+        listed = re.fullmatch(r"\[(.*)\]", value)
+        values += ([item.strip() for item in listed.group(1).split(",")]
+                   if listed else [value])
+    return values
+
+
+def pinned_runner(job: str, label: str) -> bool:
+    """A literal pinned label, or a matrix key whose values are all such labels."""
+    matrix = re.fullmatch(r"\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}", label)
+    if matrix is None:
+        return pinned_label(label)
+    values = matrix_values(job, matrix.group(1))
+    return bool(values) and all(pinned_label(value) for value in values)
+
+
 def floating_runner_labels(workflow: str) -> dict[str, str | None]:
-    """Jobs whose `runs-on` is missing (None) or names a moving `-latest` image."""
+    """Jobs whose `runs-on` is missing (None) or does not name a pinned image."""
     found = {}
     for name, job in jobs(workflow).items():
-        match = re.search(r"^    runs-on: (.+)$", job, flags=re.MULTILINE)
+        match = re.search(r"^    runs-on: (.+?)\s*$", job, flags=re.MULTILINE)
         label = match.group(1) if match else None
-        if label is None or label.endswith("-latest"):
+        if label is None or not pinned_runner(job, label):
             found[name] = label
     return found
 
@@ -72,6 +97,44 @@ def floating_runner_labels(workflow: str) -> dict[str, str | None]:
 def test_a_floating_runner_label_is_found():
     fixture = FIXTURE.replace("ubuntu-24.04", "ubuntu-latest", 1)
     assert floating_runner_labels(fixture) == {"bounded": "ubuntu-latest"}
+
+
+MATRIX_FIXTURE = """\
+on: push
+jobs:
+  literal:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+          - runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+  listed:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+  indirect:
+    strategy:
+      matrix:
+        include:
+          - runner: ${{ vars.RUNNER }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+  variable:
+    runs-on: ${{ vars.RUNNER }}
+    timeout-minutes: 5
+"""
+
+
+def test_a_runner_from_a_variable_or_a_moving_matrix_value_is_found():
+    assert floating_runner_labels(MATRIX_FIXTURE) == {
+        "listed": "${{ matrix.runner }}",
+        "indirect": "${{ matrix.runner }}",
+        "variable": "${{ vars.RUNNER }}",
+    }
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
