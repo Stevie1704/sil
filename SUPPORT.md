@@ -123,13 +123,27 @@ its reason. On Linux x86-64, continuous integration also runs the test suite on
 the declared Python floor, with Debian bookworm's Python 3.11.2, and on the
 newest stable CPython. Python versions between the two are declared, not
 exercised. The proof workflows run on Linux x86-64 only. The release workflow builds
-and smoke-tests the native archive of each class on a runner of that class.
+and smoke-tests the native archive of each class on a runner of that class. The
+`test-macos` job builds and tests on the macOS development host, described
+below.
 
 macOS and Windows are not supported as native hosts. The Clock shim is a
 `LD_PRELOAD` library and has no counterpart there. On Windows, run the Linux
 release in WSL2. On macOS, run the runtime image in Docker; on Apple silicon,
 the `linux/arm64` image runs natively
 ([docs/getting-started.md](docs/getting-started.md#windows-and-macos)).
+
+### Development host
+
+macOS arm64 is the maintainers' development host. On each pull request and
+each push to `main`, the `test-macos` job of continuous integration builds the
+kernel there and runs the C++ tests, the test suite and the determinism gate.
+Expect a build from source and the test suite to work on macOS arm64. Tests
+that need Linux skip and name their reason.
+
+This is not support. For macOS, there is no release artifact, no
+determinism guarantee, no Clock shim and no profiling. A Recording from macOS is not a
+valid bit comparison with a Recording from either Linux class.
 
 ### Across machine classes
 

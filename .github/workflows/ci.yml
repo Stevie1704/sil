@@ -105,17 +105,29 @@ jobs:
           SIL_NATIVE_RUNNER: build/native/bin/sil-run
         run: .venv/bin/python -m pytest tests/test_container.py -v -o faulthandler_timeout=600
 
-  # macOS is a supported development host (#427): the Process participant
-  # boundary has macOS-only code (no pipe2, F_PREALLOCATE, _NSGetEnviron).
-  # This job builds the kernel and runs the C++ tests and the test suite.
-  # Tests that need Linux skip, and `make test` prints each reason (-rs).
+  # macOS arm64 is the maintainers' development host, not a supported host
+  # (SUPPORT.md "Development host", #440). The Process participant boundary
+  # and sil.matrix have macOS-only code (no pipe2, F_PREALLOCATE,
+  # _NSGetEnviron, the /bin/ps fallback, ru_maxrss in bytes). This job builds
+  # the kernel and runs the C++ tests, the test suite and the determinism
+  # gate. Tests that need Linux skip, and `make test` prints each reason (-rs).
+  # SIL_TEST_CHROME stays unset, so the HTML browser checks skip.
   test-macos:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
+
+      # A new SDK can break linking (docs/agents/traps.md, "macOS 27.0 SDK").
+      # A pinned Xcode makes a runner image update visible as a commit here.
+      - name: Select the Xcode toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app
+          echo "SDKROOT=$(xcrun --show-sdk-path)" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --show-sdk-version
 
       # kernel/CMakeLists.txt finds the Homebrew OpenSSL 3 by itself.
       - name: Install the kernel build dependency
