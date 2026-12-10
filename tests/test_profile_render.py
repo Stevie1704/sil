@@ -458,8 +458,22 @@ def test_a_listed_file_that_repeats_a_key_is_a_usage_error(tmp_path):
     assert not (tmp_path / "report.html").exists()
 
 
-def test_an_empty_listed_path_is_a_usage_error(tmp_path):
+def test_an_empty_artifact_path_is_a_usage_error(tmp_path):
     # The empty path names the profile directory, not a file in it.
+    report = fixture("cpu-complete.json")
+    report["artifacts"][0]["path"] = ""
+    profile = artifact_set(tmp_path / "set", "cpu-complete.json",
+                           report=report)
+
+    proc = render([str(profile), "--html", "report.html"], tmp_path)
+
+    assert proc.returncode == 2
+    assert ("artifacts[0].path: not a relative path inside the profile "
+            "directory") in proc.stderr
+    assert not (tmp_path / "report.html").exists()
+
+
+def test_an_empty_samples_file_path_is_a_usage_error(tmp_path):
     report = fixture("cpu-complete.json")
     report["capture"]["samples_file"] = ""
     profile = artifact_set(tmp_path / "set", "cpu-complete.json",
