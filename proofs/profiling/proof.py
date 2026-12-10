@@ -183,7 +183,8 @@ def probe(out: Path) -> dict:
         "probes": {
             "perf_user": _probe_perf(out, "perf-user", []),
             "perf_user_dwarf": _probe_perf(
-                out, "perf-dwarf", ["--call-graph", f"dwarf,{DWARF_STACK}"]),
+                out, "perf-dwarf", ["--call-graph", f"dwarf,{DWARF_STACK}",
+                                    "--user-callchains"]),
             "perf_kernel": _probe_perf_kernel(out),
             "heaptrack_preload": _probe_heaptrack(out),
         },
@@ -672,7 +673,8 @@ def run_proof(out: Path) -> dict:
         env = _clean_env(SILPROOF_SIDECAR_DIR=str(run.sidecar),
                          PERF_BUILDID_DIR=str(run.dir / "buildid"))
         command = ["perf", "record", "-e", PERF_EVENT, "-F", PERF_FREQUENCY,
-                   "-k", PERF_CLOCK, "--call-graph", call_graph, *identity,
+                   "-k", PERF_CLOCK, "--call-graph", call_graph,
+                   "--user-callchains", *identity,
                    "-o",
                    str(run.dir / "perf.data"), "--",
                    *sil_run_command(manifest.path, run)]

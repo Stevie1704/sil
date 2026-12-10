@@ -353,9 +353,12 @@ class PerfUnavailable(RuntimeError):
 
 
 def _sampling_options(request: CpuRequest) -> list[str]:
+    # --user-callchains: the event samples user space only, so a kernel call
+    # chain adds nothing. Since Linux 7.0.0-1018 (Ubuntu) a kernel call chain
+    # needs paranoid 1 or less, even for a :u event (#453).
     return ["-e", EVENT, "-F", str(request.frequency_hz), "-k", "monotonic",
-            "--call-graph", f"dwarf,{request.stack_bytes}", "--buildid-mmap",
-            "-N", "-q"]
+            "--call-graph", f"dwarf,{request.stack_bytes}",
+            "--user-callchains", "--buildid-mmap", "-N", "-q"]
 
 
 def find_perf() -> Path:

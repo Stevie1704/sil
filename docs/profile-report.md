@@ -80,7 +80,7 @@ Run, retry, change the collector or the event, or change a host setting.
 
    ```sh
    perf record -e cpu-clock:u -F 999 -k monotonic \
-       --call-graph dwarf,8192 --buildid-mmap -N -q \
+       --call-graph dwarf,8192 --user-callchains --buildid-mmap -N -q \
        --control fifo:DIR/cpu/.control -o DIR/cpu/perf.data -- \
      sil-diagnostics-launcher --status-fd N --environment-fd M \
        sil-run-diagnostics MANIFEST \
@@ -96,7 +96,11 @@ Run, retry, change the collector or the event, or change a host setting.
    Thus the command gives its own environment to the launcher on descriptor
    M, and the runner gets that environment unchanged. `-N` keeps perf from
    filling the build-ID cache of the user (`~/.debug`). Thus the profile
-   uses no file outside `DIR`, except the host modules that it names. perf
+   uses no file outside `DIR`, except the host modules that it names.
+   `--user-callchains` records no kernel call chain. The event samples user
+   space only, so a kernel call chain gives no frames. Some kernels (Ubuntu
+   7.0.0-1018 and later) also refuse a kernel call chain at
+   `perf_event_paranoid` 2. perf
    follows every descendant of the runner (`inherit`), so the scope is the
    runner and all its descendants. The Manifest bytes, the working directory, the Participant
    commands and their environment do not change.

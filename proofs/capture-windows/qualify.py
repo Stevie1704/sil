@@ -26,7 +26,8 @@ from session import CaptureSession, GUARD_POLL_NS, SUPERVISOR_TIMEOUT_NS
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SAMPLE_OPTIONS = ["-e", EVENT, "-F", "997", "-k", "monotonic",
-                  "--call-graph", "dwarf,8192", "--buildid-mmap", "-N", "-q"]
+                  "--call-graph", "dwarf,8192", "--user-callchains",
+                  "--buildid-mmap", "-N", "-q"]
 EXPORT_BYTES = 256 << 20
 
 

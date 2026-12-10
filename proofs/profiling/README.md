@@ -92,7 +92,7 @@ a 60 s Process response deadline (`--participant-timeout-ms 60000`).
 | Run | Collector and options |
 | --- | --- |
 | `ordinary` | none |
-| `perf-dwarf` | `perf record -e cpu-clock:u -F 999 -k monotonic --call-graph dwarf,8192 --buildid-mmap -- sil-run ...` |
+| `perf-dwarf` | `perf record -e cpu-clock:u -F 999 -k monotonic --call-graph dwarf,8192 --user-callchains --buildid-mmap -- sil-run ...` |
 | `perf-fp` | the same with `--call-graph fp`, and perf's default build-ID handling |
 | `heaptrack-runner` | Heaptrack preloaded into `sil-run`; the matching debug file is beside the stripped library |
 | `heaptrack-runner-mismatched` | the same with the mismatched debug file |
