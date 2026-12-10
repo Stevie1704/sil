@@ -47,7 +47,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             "linux-tools-$(uname -r)" linux-tools-common heaptrack binutils \
             build-essential cmake libssl-dev
-          sudo sysctl -w kernel.perf_event_paranoid=2
+          # 1, not 2: BASE predates #454 and records kernel call chains,
+          # which the runner kernel since 2026-11-29 refuses at paranoid 2
+          # (#453). Both revisions are measured at the same setting.
+          sudo sysctl -w kernel.perf_event_paranoid=1
           mkdir -p "$EVIDENCE"
           { uname -a; lscpu; perf --version; heaptrack --version;
             cc --version | head -1; openssl version; } | tee "$EVIDENCE/host.txt"
