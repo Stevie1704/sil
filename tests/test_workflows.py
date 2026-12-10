@@ -153,3 +153,51 @@ def test_support_names_macos_as_a_development_host_without_support():
     for limit in ("release artifact", "determinism guarantee", "Clock shim",
                   "profiling", "not a valid bit comparison"):
         assert limit in tier, limit
+
+
+def unpinned_uses(workflow: str) -> list[str]:
+    """Each `uses:` that names a tag or branch, not a full commit SHA."""
+    refs = re.findall(r"^\s*(?:- )?uses: (\S+)", workflow, flags=re.MULTILINE)
+    return [ref for ref in refs if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", ref)]
+
+
+def test_a_tag_pinned_action_is_found():
+    fixture = FIXTURE + (
+        "      - uses: actions/checkout@v4\n"
+        "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n"
+    )
+    assert unpinned_uses(fixture) == ["actions/checkout@v4"]
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_action_is_pinned_by_commit_sha(path: Path):
+    # A moved tag must not run new code, least of all with release grants.
+    assert unpinned_uses(path.read_text()) == []
+
+
+def uv_versions(workflow: str) -> list[str]:
+    """The `version:` of each setup-uv step, or "<none>"."""
+    steps = re.findall(r"uses: astral-sh/setup-uv@.*\n((?:[ ]+(?!- )\S.*\n)*)", workflow)
+    versions = []
+    for step in steps:
+        match = re.search(r'^[ ]+version: "(\d+\.\d+\.\d+)"$', step, flags=re.MULTILINE)
+        versions.append(match.group(1) if match else "<none>")
+    return versions
+
+
+def test_a_setup_uv_step_without_a_version_is_found():
+    fixture = FIXTURE + (
+        "      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86\n"
+        "      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86\n"
+        "        with:\n"
+        '          version: "0.13.14"\n'
+    )
+    assert uv_versions(fixture) == ["<none>", "0.13.14"]
+
+
+def test_every_workflow_installs_one_pinned_uv_version():
+    # A new uv release must not change dependency resolution in every PR at once.
+    versions = {path.name: set(uv_versions(path.read_text())) for path in WORKFLOWS}
+    found = set().union(*versions.values())
+    assert "<none>" not in found, versions
+    assert len(found) == 1, versions

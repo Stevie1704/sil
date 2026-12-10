@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # ASan maps its shadow memory at fixed addresses. With the 32-bit mmap
       # randomization of the ubuntu-26.04 kernel, it can collide and loop on
       # AddressSanitizer:DEADLYSIGNAL. The container uses the host kernel.
@@ -22,13 +22,13 @@ jobs:
         env:
           CAN_BUNDLE_DEADLINE_S: '600'
         run: models/can/bundle.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: can-model-qualification
           path: build/can/
       - name: Keep the release archive, digests and identities
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: can-model-release
           path: build/can/release/
