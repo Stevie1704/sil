@@ -98,10 +98,10 @@ Run, retry, change the collector or the event, or change a host setting.
    filling the build-ID cache of the user (`~/.debug`). Thus the profile
    uses no file outside `DIR`, except the host modules that it names.
    `--user-callchains` records no kernel call chain. The event samples user
-   space only, so a kernel call chain gives no frames. Some kernels (Ubuntu
-   7.0.0-1018 and later) also refuse a kernel call chain at
-   `perf_event_paranoid` 2. perf
-   follows every descendant of the runner (`inherit`), so the scope is the
+   space only, so a kernel call chain gives no frames. Ubuntu kernel
+   7.0.0-1018 and later also refuses a kernel call chain at
+   `perf_event_paranoid` 2.
+   perf follows every descendant of the runner (`inherit`), so the scope is the
    runner and all its descendants. The Manifest bytes, the working directory, the Participant
    commands and their environment do not change.
 3. **Limit.** While the Run executes, the command reads the size of

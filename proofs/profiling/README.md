@@ -276,7 +276,7 @@ storage limit that follows from this rate.
 | Subject | Recommendation |
 | --- | --- |
 | launch strategy | perf: one `perf record` that starts `sil-run` (inherit covers every descendant), in the same PID namespace as the Run. Heaptrack: an exec-preserving preload adapter for one process; the interpreter is started by the profiling command before the Run, outside the Run's process group, on a FIFO |
-| event and unwinding | `cpu-clock:u` at an explicit frequency (999 Hz here), `--call-graph dwarf` with an explicit stack size (8192 here), `--buildid-mmap`; frame pointers only as a recorded fallback for builds that have them |
+| event and unwinding | `cpu-clock:u` at an explicit frequency (999 Hz here), `--call-graph dwarf` with an explicit stack size (8192 here), `--user-callchains`, `--buildid-mmap`; frame pointers only as a recorded fallback for builds that have them |
 | clock mapping | `perf record -k monotonic`: sample time is host `CLOCK_MONOTONIC`, the same clock as the runner's `steady_clock`, so no mapping is necessary. Heaptrack: correlation unavailable |
 | export and normalization | `perf script -F comm,pid,tid,time,ip,sym,dso --ns` and `-F ip,sym,srcline`, after `perf buildid-cache -a` for each module that the Run directory held; Heaptrack's interpreted text format (file version 3), read directly. Keep `perf.data` and the Heaptrack file as the raw evidence |
 | packaging boundary | SiL does not ship perf or Heaptrack. They are host tools: perf from the package of the running kernel, Heaptrack from the distribution. Record both versions, because behavior differs between versions (build IDs, the shim failure). A container image adds them; the container needs `CAP_PERFMON` |
