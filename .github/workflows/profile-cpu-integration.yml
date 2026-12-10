@@ -28,6 +28,9 @@ on:
       - '.github/workflows/profile-cpu-integration.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   native:
     runs-on: ubuntu-24.04

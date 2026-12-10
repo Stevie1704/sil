@@ -16,6 +16,9 @@ on:
       - 'container/install-snapshot-packages.sh'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   measure:
     # Native linux/amd64, the supported acceptance platform, on a pinned

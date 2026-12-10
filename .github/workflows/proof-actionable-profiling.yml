@@ -9,6 +9,9 @@ on:
       - '.github/workflows/proof-actionable-profiling.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04

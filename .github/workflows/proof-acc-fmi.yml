@@ -20,6 +20,9 @@ on:
       - 'container/install-snapshot-packages.sh'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-26.04

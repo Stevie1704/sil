@@ -16,6 +16,9 @@ on:
       - 'container/install-snapshot-packages.sh'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   proof:
     # Native linux/amd64: the platform the archive is built for and pinned on.

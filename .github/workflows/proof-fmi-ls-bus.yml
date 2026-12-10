@@ -31,6 +31,9 @@ on:
       - 'python/src/sil/**'
       - '.github/workflows/proof-fmi-ls-bus.yml'
 
+permissions:
+  contents: read
+
 jobs:
   proof:
     # Native linux/amd64 — the machine class the release supports, and the one

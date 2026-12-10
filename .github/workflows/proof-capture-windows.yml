@@ -6,6 +6,9 @@ name: proof-capture-windows
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04

@@ -13,6 +13,9 @@ on:
       - '.github/workflows/proof-acc-multirate.yml'
       - 'container/install-snapshot-packages.sh'
 
+permissions:
+  contents: read
+
 jobs:
   proof:
     runs-on: ubuntu-26.04

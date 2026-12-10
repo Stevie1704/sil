@@ -20,6 +20,9 @@ on:
       - 'proofs/esmini/**'
       - '.github/workflows/proof-esmini.yml'
 
+permissions:
+  contents: read
+
 jobs:
   proof:
     # Native linux/amd64 — the machine class the release supports, and the

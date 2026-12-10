@@ -204,3 +204,15 @@ def test_every_workflow_installs_one_pinned_uv_version():
     found = set().union(*versions.values())
     assert "<none>" not in found, versions
     assert len(found) == 1, versions
+
+
+def top_level(workflow: str, key: str) -> str | None:
+    """The text of a top-level `key:` block, or None."""
+    match = re.search(rf"^{key}:\n((?:  .*\n)+)", workflow, flags=re.MULTILINE)
+    return match.group(1) if match else None
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_workflow_grants_only_read_access_by_default(path: Path):
+    # Write grants belong to the jobs that need them (release.yml, docs-site.yml).
+    assert top_level(path.read_text(), "permissions") == "  contents: read\n"

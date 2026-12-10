@@ -13,6 +13,9 @@ on:
       - '.github/workflows/proof-source-debugging.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04

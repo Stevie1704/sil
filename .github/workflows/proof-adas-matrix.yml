@@ -19,6 +19,9 @@ on:
       - 'tests/test_adas_matrix.py'
       - '.github/workflows/proof-adas-matrix.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+
 jobs:
   acceptance:
     runs-on: ubuntu-26.04

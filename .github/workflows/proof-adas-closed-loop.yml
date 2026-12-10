@@ -28,6 +28,9 @@ on:
       - '.github/workflows/proof-adas-closed-loop.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   proof:
     # Native linux/amd64: the platform both archives are built for.

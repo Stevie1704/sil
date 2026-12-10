@@ -16,6 +16,9 @@ on:
       - '.github/workflows/acceptance-acc-bundle.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   acceptance:
     runs-on: ubuntu-26.04

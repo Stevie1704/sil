@@ -24,6 +24,9 @@ on:
       - '.github/workflows/proof-source-scopes.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   qualify:
     runs-on: ubuntu-24.04

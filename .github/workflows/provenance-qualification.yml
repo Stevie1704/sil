@@ -15,6 +15,9 @@ on:
       - '.github/workflows/provenance-qualification.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   BASE: 600fa429dfcca50b11eb5db9b6735d6d52bcea89
   MACHINE: GitHub Actions ubuntu-24.04, x86-64
