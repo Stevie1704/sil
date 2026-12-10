@@ -220,7 +220,7 @@ jobs:
   # The declared Python floor and the newest Python (#439). The floor leg uses
   # Debian bookworm's python3 (3.11.2), at the libc level that SUPPORT.md
   # names, and installs from the dev lock. The latest leg uses the newest
-  # stable CPython that uv offers, without the lock, so an upstream release
+  # stable CPython release, without the lock, so an upstream release
   # breaks this leg first and not the gating jobs. tests/test_container.py
   # needs the Docker images of the test job and does not run here.
   python-versions:
@@ -269,14 +269,27 @@ jobs:
           useradd --create-home builder
           # The tests run `uv build` as builder in the cache of setup-uv.
           chown -R builder "$GITHUB_WORKSPACE" "$UV_CACHE_DIR"
+          # A participant that runs bare python3 gets the venv.
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      # The pinned uv freezes its CPython catalog; setup-python asks the
+      # versions manifest for the newest CPython release.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
+        if: matrix.leg == 'latest'
+        with:
+          python-version: '3.x'
+          check-latest: true
 
       - name: Set up the latest Python environment
         if: matrix.leg == 'latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libssl-dev
-          uv venv --managed-python --python 3 .venv
+          uv venv --python "${{ steps.python.outputs.python-path }}" .venv
           uv pip install -p .venv/bin/python -e "python/[dev]"
+          # A participant that runs bare python3 gets the venv.
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Show the interpreter
         run: .venv/bin/python --version

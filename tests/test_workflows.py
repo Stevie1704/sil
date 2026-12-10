@@ -63,7 +63,8 @@ def test_every_job_names_a_pinned_runner_image(path: Path):
     # here (#439, #442).
     workflow = path.read_text()
     assert floating_runner_labels(workflow) == {}
-    assert not re.search(r"\w-latest\b", workflow)  # also in matrix values
+    # Also in matrix values; setup-python's `check-latest` is no runner label.
+    assert not re.search(r"\w-latest\b", workflow.replace("check-latest:", ""))
 
 
 DEV_LOCK = "python/requirements-dev.lock"
@@ -100,11 +101,27 @@ def test_ci_tests_the_python_floor_and_the_newest_python():
     # floor: bookworm's python3 (3.11.2) at the libc level that SUPPORT.md names.
     assert re.search(r"- leg: floor\n\s+container: debian:bookworm\n", job)
     assert "uv venv --python /usr/bin/python3 .venv" in job
-    # latest: the newest CPython that uv offers, without the lock.
+    # latest: the newest CPython release, without the lock. The pinned uv
+    # freezes its own CPython catalog, so setup-python resolves the version.
     assert re.search(r"- leg: latest\n\s+container: ''\n", job)
-    latest = re.search(r"if: matrix.leg == 'latest'\n(.*?)\n\n", job, flags=re.DOTALL)
-    assert latest and "uv venv --managed-python --python 3 .venv" in latest.group(1)
+    setup = re.search(r"uses: actions/setup-python@[0-9a-f]{40} # v\S+\n(.*?)\n\n",
+                      job, flags=re.DOTALL)
+    assert setup, "the latest leg does not use a pinned actions/setup-python"
+    assert "if: matrix.leg == 'latest'" in setup.group(1)
+    assert "python-version: '3.x'" in setup.group(1)
+    assert "check-latest: true" in setup.group(1)
+    latest = re.search(r"if: matrix.leg == 'latest'\n(\s+run: .*?)\n\n", job,
+                       flags=re.DOTALL)
+    assert latest and "uv venv --python" in latest.group(1)
+    assert "steps.python.outputs.python-path" in latest.group(1)
+    assert "--managed-python" not in job
     assert DEV_LOCK not in latest.group(1)
+    # A participant that runs bare python3 must get the venv in both legs.
+    put_on_path = 'echo "$PWD/.venv/bin" >> "$GITHUB_PATH"'
+    for leg in ("floor", "latest"):
+        step = re.search(rf"name: Set up the {leg} Python environment\n.*?\n\n", job,
+                         flags=re.DOTALL)
+        assert step and put_on_path in step.group(0), leg
     assert "make build" in job and "ctest --test-dir build" in job
     assert re.search(r"pytest tests/ .*--ignore=tests/test_container.py", job,
                      flags=re.DOTALL)
