@@ -353,6 +353,26 @@ class TestRecordingChangedAfterValidation:
         assert report["message"].endswith(
             f" at virtual time {last_published_ns} ns")
 
+    def test_a_decoder_failure_reports_the_replay_and_virtual_time(
+            self, run_sil, tmp_path):
+        # #433: the bytes change, but the size and the modification time do
+        # not, so the file-change check passes and the decoder fails.
+        rec = self.recording(tmp_path)
+        m = mutator_manifest(rec, "corrupt")
+        proc = run_sil(m.write(tmp_path / "m.json").path)
+        assert proc.returncode == 1
+        report = json.loads(
+            pathlib.Path(str(proc.mcap_path) + ".failure.json").read_text())
+        assert "is not a readable MCAP recording" in report["message"]
+        assert report["category"] == "run"
+        assert report["participant"] == "rep"
+        assert report["step_index"] is None
+        last_published_ns = replayed_ticks(proc.mcap_path)[-1][0]
+        assert report["virtual_time_ns"] == last_published_ns > 0
+        assert report["message"].startswith("participant 'rep': ")
+        assert report["message"].endswith(
+            f" at virtual time {last_published_ns} ns")
+
 
 def test_builder_hash_matches_file_bytes(tmp_path):
     rec = write_recording(tmp_path / "r.mcap", ticks_at(0, 10 * MS))
