@@ -44,6 +44,13 @@ with publishing disabled.
    the tag run together, so `verify` waits up to 30 minutes for `ci`; it
    fails if `ci` is still running then. Rerun the release after `ci` passes.
 
+   GitHub runs the release workflow from the tagged revision. Thus the gate
+   applies only to a tag on a revision that contains this gate. A tag on an
+   older revision runs the older workflow, which does not have the gate. For
+   such a tag, the approver of the `release` environment must check by hand
+   that the commit is an ancestor of `main` and that its `ci` run on `main`
+   is green, before the approval.
+
    Configure the `release` GitHub environment with required maintainer review.
    The publish job has only `contents: write` and `packages: write`; it checks
    that the tag, Python metadata, runner report, OCI version label, and release
