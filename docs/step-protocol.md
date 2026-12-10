@@ -16,7 +16,9 @@ each endpoint. The client writes the protocol lines, base64 and `fail`
 classes. The participant gives an `on_init` and an `on_step` callback and
 gets raw payload bytes. The client does not decode Schema fields: copy the
 bytes into the struct that `silschema` generates. A C++ program includes the
-header directly; it declares `extern "C"`. The example is
+header directly; it declares `extern "C"`. The client carries inline and
+Arena-backed (`transport: "shm"`) Channels with protocol 1 and 2 (see
+[Shared-memory payloads](#shared-memory-payloads)). The example is
 `examples/step-client/` (`sil examples`).
 
 This version answers `ready` with protocol 1 and carries inline payloads
@@ -436,7 +438,10 @@ Releases up to v0.3.2 set `shm_capacity` to the Schema `byte_size` and
 documented the storage as Schema-sized. A protocol-2 child that computes the
 stride from the Schema `byte_size` therefore finds slot 1 and later at the
 wrong offset when the `byte_size` is not a multiple of 8. A child that strides
-by `16 + shm_capacity` reads both layouts correctly.
+by `16 + shm_capacity` reads both layouts correctly. A C or C++ child that
+links the [Step client](#step-client-for-c-and-c) does not compute the
+stride: the client maps the Arenas and uses `shm_capacity` as given. This is
+the supported way to prevent the stride error.
 
 The kernel owns the arena file. It creates and maps the file before it spawns
 the child, so `shm_path` is valid from the `init` line onward, and it unlinks
