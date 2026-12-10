@@ -17,6 +17,7 @@ jobs:
   verify:
     name: Build and smoke-test release shapes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -172,6 +173,7 @@ jobs:
   verify-aarch64:
     name: Build and smoke-test the linux-aarch64 native archive
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     needs: verify
     permissions:
       contents: read
@@ -270,6 +272,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
     needs: [verify, verify-aarch64]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: release
     env:
@@ -332,6 +335,7 @@ jobs:
             runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -422,6 +426,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
     needs: [verify, verify-aarch64, gate, image]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     permissions:
@@ -552,6 +557,7 @@ jobs:
     if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
     needs: [verify, publish]
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read

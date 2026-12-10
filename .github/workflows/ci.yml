@@ -8,6 +8,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -42,7 +43,7 @@ jobs:
       - name: Run tests
         env:
           SIL_TEST_CHROME: google-chrome
-        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v
+        run: SIL_SKIP_BUILD=1 .venv/bin/python -m pytest tests/ -v -o faulthandler_timeout=600
 
       # Each Manifest that the gate lists is recorded twice and must give
       # bit-identical MCAP on each push. The docstring of
@@ -78,7 +79,7 @@ jobs:
           SIL_CONTAINER_IMAGE: sil-runtime:ci
           SIL_CONTAINER_ACCEPTANCE_IMAGE: sil-acceptance:ci
           SIL_NATIVE_RUNNER: build/native/bin/sil-run
-        run: .venv/bin/python -m pytest tests/test_container.py -v
+        run: .venv/bin/python -m pytest tests/test_container.py -v -o faulthandler_timeout=600
 
   # macOS is a supported development host (#427): the Process participant
   # boundary has macOS-only code (no pipe2, F_PREALLOCATE, _NSGetEnviron).
@@ -86,6 +87,7 @@ jobs:
   # Tests that need Linux skip, and `make test` prints each reason (-rs).
   test-macos:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -115,6 +117,7 @@ jobs:
   # release workflow builds the arm64 archive and image on arm64 runners.
   test-arm64:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 

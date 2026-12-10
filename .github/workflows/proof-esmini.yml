@@ -21,6 +21,7 @@ jobs:
     # Native linux/amd64 — the machine class the release supports, and the
     # one the committed evidence is missing.
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
