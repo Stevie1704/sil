@@ -238,8 +238,13 @@ jobs:
           - leg: latest
             container: ''
             as: ''
-    # An empty image runs the job on the runner itself.
-    container: ${{ matrix.container }}
+    # An empty image runs the job on the runner itself. --init makes an init
+    # process PID 1 of the container. It reaps the orphaned descendants that
+    # the Process boundary tests kill; without it they stay zombies, and
+    # kill(pid, 0) reports them as alive.
+    container:
+      image: ${{ matrix.container }}
+      options: --init
     steps:
       - name: Install the floor build dependencies
         if: matrix.leg == 'floor'
