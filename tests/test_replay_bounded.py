@@ -349,7 +349,7 @@ class TestRecordingChangedAfterValidation:
         # published, so that Message's time is the failure's Virtual time.
         last_published_ns = replayed_ticks(proc.mcap_path)[-1][0]
         assert report["virtual_time_ns"] == last_published_ns > 0
-        assert report["message"].startswith("participant 'rep' failed: ")
+        assert report["message"].startswith("participant 'rep': ")
         assert report["message"].endswith(
             f" at virtual time {last_published_ns} ns")
 

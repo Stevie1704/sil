@@ -221,6 +221,8 @@ def test_replay_route_overflow_names_the_replay_and_virtual_time(
     assert report["participant"] == "rep"
     assert report["virtual_time_ns"] == FAIL_AT_NS
     assert report["step_index"] is None
+    assert report["message"].startswith(
+        "participant 'rep': subscriber route capacity exceeded: ")
     assert "publisher 'rep'" in report["message"]
     assert "policy 'fail'" in report["message"]
     assert report["message"].endswith(" at virtual time 30000000 ns")
