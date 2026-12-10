@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 
 from sil.participant import ManifestError
@@ -38,7 +39,10 @@ class Extraction:
                 extracted.mkdir()
             with zipfile.ZipFile(archive) as opened:
                 opened.extractall(extracted)
-        except (OSError, zipfile.BadZipFile) as error:
+        # The member errors: unsupported compression, encryption, and
+        # corrupt compressed data.
+        except (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError,
+                EOFError, zlib.error) as error:
             named = f" of instance {instance!r}" if instance else ""
             raise ManifestError(
                 f"cannot read FMU {str(archive)!r}{named}: {error}"

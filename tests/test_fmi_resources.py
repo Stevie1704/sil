@@ -2,6 +2,7 @@
 import hashlib
 import json
 import platform
+import re
 import struct
 import zipfile
 from pathlib import Path
@@ -107,3 +108,41 @@ def test_group_wires_the_archives_resource_directory(monkeypatch, tmp_path):
     instance = terminals.Instance("resource-handoff", ModelDescription.read(tmp_path))
     instance.instantiate(tmp_path, [])
     assert received == [tmp_path / "resources"]
+
+
+def _patched(path: Path, method: int, *, offsets: tuple[int, int], value: int) -> Path:
+    """An archive of one member whose header field at `offsets` (local,
+    central) is `value`."""
+    with zipfile.ZipFile(path, "w", compression=method) as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>" * 64)
+    data = bytearray(path.read_bytes())
+    local, central = data.find(b"PK\x03\x04"), data.find(b"PK\x01\x02")
+    struct.pack_into("<H", data, local + offsets[0], value)
+    struct.pack_into("<H", data, central + offsets[1], value)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _corrupt(path: Path) -> Path:
+    """A deflated member whose compressed data is not a deflate stream."""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("modelDescription.xml", "<fmiModelDescription/>" * 64)
+    data = bytearray(path.read_bytes())
+    start = data.find(b"PK\x03\x04") + 30 + len("modelDescription.xml")
+    data[start] = 0xFF  # BTYPE 11: a reserved block type
+    path.write_bytes(bytes(data))
+    return path
+
+
+@pytest.mark.parametrize("make", [
+    # Compression method 99 (AES) is one the standard library cannot read.
+    lambda path: _patched(path, zipfile.ZIP_STORED, offsets=(8, 10), value=99),
+    # General purpose flag bit 0: the member is encrypted.
+    lambda path: _patched(path, zipfile.ZIP_STORED, offsets=(6, 8), value=1),
+    _corrupt,
+], ids=["unsupported-compression", "encrypted", "corrupt-data"])
+def test_an_unreadable_member_is_a_manifest_error(tmp_path, extraction, make):
+    archive = make(tmp_path / "node.fmu")
+    prefix = f"cannot read FMU '{archive}' of instance 'node': "
+    with pytest.raises(ManifestError, match="^" + re.escape(prefix)):
+        extraction.unpack(archive, "node")
