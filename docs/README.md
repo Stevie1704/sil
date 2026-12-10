@@ -18,8 +18,13 @@ agent.
 | Onboard a system under test as a coding agent | [Agent guide](agent-guide.md) |
 | Get adapters, bindings and preparation scripts without a checkout | [Installed examples](examples.md) |
 | Run the ACC example or install a staged release | [Examples and installation](getting-started.md) |
-| Configure Run guards, the Clock shim, and Channel Transport | [Running simulations](running.md) |
-| Measure a Run, benchmark repeated Runs, and read their HTML reports | [Measure a Run](running.md#measure-a-run), [what the measurements mean](running.md#what-the-measurements-mean), [report contracts](diagnostics-report.md) |
+| Know the Run contract and its exit codes, validate a Manifest, start a Participant, or read a Recording | [Running simulations](running.md) |
+| Record provenance and verify Run inputs | [Provenance side-car](provenance.md) |
+| Read the report of a failed Run | [Failure report](failure-report.md) |
+| Find a Process participant command, stop its descendants, or run an opaque vECU with the Clock shim | [Process participants](process-participants.md) |
+| Use shared-memory Channel Transport, record modes, or bounded subscriber routes | [Channels](channels.md) |
+| Measure a Run, benchmark repeated Runs, and read their HTML reports | [Measuring Runs](measuring.md), [what the measurements mean](measuring.md#what-the-measurements-mean), [report contracts](diagnostics-report.md) |
+| Profile CPU time or allocations of a Run | [Profile a Run](profiling.md), [profile report contract](profile-report.md) |
 | Import and inspect an FMU, bind variables, or connect network terminals | [FMI importer](fmi.md) |
 | Convert CSV data and replay it into an FMU | [Recorded input and FMU replay](recorded-input.md) |
 | Couple FMUs through Channels or replace one with replay | [Coupling and substituting FMUs](fmu-coupling.md) |
