@@ -39,6 +39,7 @@ on:
       - 'docs/diagnostics-report.md'
       - 'docs/examples.md'
       - 'docs/failure-report.md'
+      - 'docs/first-run.md'
       - 'docs/fmi.md'
       - 'docs/fmu-coupling.md'
       - 'docs/getting-started.md'
