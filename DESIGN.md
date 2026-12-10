@@ -48,7 +48,9 @@ directory the operator happened to be in would not.
 ### 3. vECU scope (v1)
 - **L0/L1** host-compiled algorithm/application code (in-process).
 - **POSIX/Adaptive AUTOSAR** stacks as separate Linux processes.
-- **L2/L3** classic AUTOSAR vECUs from vendor tools — via adapter only (see #10).
+- **L2/L3** classic AUTOSAR vECUs from vendor tools. **Amended by #449:** no
+  classic AUTOSAR adapter exists. Such a vECU joins as a Process participant
+  through the Step protocol (C client: #444).
 - L4 (ISS/QEMU) deferred.
 
 ### 4. Time model: central time master, sequential stepping
