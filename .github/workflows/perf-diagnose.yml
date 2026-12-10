@@ -1,0 +1,61 @@
+name: perf-diagnose
+
+# Temporary evidence job for #453. Remove before merge.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/perf-diagnose.yml'
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install perf
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            "linux-tools-$(uname -r)" linux-tools-common strace
+      - name: Host settings
+        run: |
+          set -x
+          uname -a
+          cat /etc/os-release | head -3
+          echo "ImageVersion=$ImageVersion"
+          cat /proc/sys/kernel/perf_event_paranoid
+          cat /proc/sys/kernel/perf_event_mlock_kb
+          cat /proc/sys/kernel/perf_event_max_sample_rate
+          ulimit -l
+          ulimit -a
+          cat /sys/kernel/security/lockdown || true
+          cat /sys/kernel/security/lsm || true
+          ls /sys/bus/event_source/devices
+          grep -E 'CONFIG_PERF_EVENTS|CONFIG_HAVE_PERF|CONFIG_SECURITY_PERF|CONFIG_BPF_LSM|CONFIG_LSM=' "/boot/config-$(uname -r)" || true
+          nproc
+          cat /sys/devices/system/cpu/online
+          perf --version
+      - name: Probes at paranoid 2
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=2
+          probe() { echo "::group::$*"; "$@" 2>&1 | tail -25; echo "exit=${PIPESTATUS[0]}"; echo "::endgroup::"; }
+          for who in user root; do
+            pre=""; [ "$who" = root ] && pre="sudo"
+            echo "=== as $who ==="
+            probe $pre perf stat -e cpu-clock:u -- true
+            probe $pre perf record -o /tmp/p-$who-1.data -e cpu-clock:u -- true
+            probe $pre perf record -o /tmp/p-$who-2.data -e cpu-clock:u --call-graph fp -- true
+            probe $pre perf record -o /tmp/p-$who-3.data -e cpu-clock:u --call-graph dwarf -- true
+            probe $pre perf record -o /tmp/p-$who-4.data -e task-clock:u --call-graph dwarf -- true
+            probe $pre perf record -o /tmp/p-$who-5.data -e cpu-clock:u --call-graph dwarf -m 8 -- true
+            probe $pre perf record -o /tmp/p-$who-6.data -e cpu-clock:u --call-graph dwarf -a -- sleep 0.1
+          done
+          echo "=== strace user dwarf ==="
+          strace -f -e trace=perf_event_open,mmap,setrlimit,prlimit64 \
+            perf record -o /tmp/p-s.data -e cpu-clock:u --call-graph dwarf -- true 2>&1 \
+            | grep -E 'perf_event_open|E[A-Z]+ ' | head -40
+          sudo dmesg | tail -30
+      - name: Probes at paranoid 1
+        run: |
+          sudo sysctl -w kernel.perf_event_paranoid=1
+          perf record -o /tmp/q1.data -e cpu-clock:u --call-graph dwarf -- true; echo "exit=$?"
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+          perf record -o /tmp/q2.data -e cpu-clock:u --call-graph dwarf -- true; echo "exit=$?"
