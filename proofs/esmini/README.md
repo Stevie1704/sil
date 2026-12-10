@@ -337,7 +337,8 @@ issue.
 
 [Issue #134](https://github.com/Stevie1704/sil/issues/134) gives `sil-check` a
 `--participant-timeout-ms` option and forwards it to both of its Runs. That
-checker is not in any release, so it is not in the image above and does not
+checker shipped in v0.2.0, after the v0.1.0 image that this proof ran, so it
+is not in the image above and does not
 belong in the release evidence. It is validated on the same consumer artifact
 by a separate script:
 
