@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import signal
@@ -453,14 +454,17 @@ def _undeclared_paths(root: Path, declaration: Declaration) -> list[str]:
 
 def _outside_path(text: str, base: Path, root: Path) -> Path | None:
     """The existing file outside `root` that `text` names from `base`, or
-    None when `text` names no path, no file, or a file inside `root`."""
+    None when `text` names no path, no file, or a file inside `root`.
+
+    The kernel opens the executable and a native library at the lexically
+    normal path, and finds a command argument through the file system. The
+    role of `text` is not known here, so both forms are checked."""
     if "/" not in text:
         return None
-    named = base / text
-    if not named.exists():
-        return None
-    path = named.resolve()
-    return None if path.is_relative_to(root) else path
+    for named in (Path(os.path.normpath(base / text)), base / text):
+        if named.exists() and not named.resolve().is_relative_to(root):
+            return named.resolve()
+    return None
 
 
 def _strings_in(value):

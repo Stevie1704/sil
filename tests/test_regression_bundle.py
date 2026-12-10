@@ -327,17 +327,23 @@ def library_naming(tmp_path, runtime, library_binary, replaced: str, text: str) 
     return root
 
 
+@pytest.mark.parametrize("text", [
+    "../shared/libfoo.so",
+    # The kernel opens the library at the lexically normal path, so the
+    # missing directory does not stop the escape.
+    "missing/../../shared/libfoo.so",
+])
 def test_seal_refuses_a_relative_library_path_that_leaves_the_bundle(
-        tmp_path, runtime, library_binary):
+        tmp_path, runtime, library_binary, text):
     (tmp_path / "shared").mkdir()
     shutil.copyfile(library_binary, tmp_path / "shared" / "libfoo.so")
     root = library_naming(tmp_path, runtime, library_binary,
-                          "speed_filter.so", "../shared/libfoo.so")
+                          "speed_filter.so", text)
 
     proc = sil_bundle(runtime, "seal", root)
 
     assert proc.returncode == 2, proc.stderr
-    assert "library.json names ../shared/libfoo.so, which resolves outside the bundle" \
+    assert f"library.json names {text}, which resolves outside the bundle" \
         in proc.stderr
     assert not (root / "bundle.lock.json").exists()
 
