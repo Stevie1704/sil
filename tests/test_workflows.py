@@ -124,3 +124,32 @@ def test_ci_tests_the_python_floor_and_the_newest_python():
     assert "make build" in job and "ctest --test-dir build" in job
     assert re.search(r"pytest tests/ .*--ignore=tests/test_container.py", job,
                      flags=re.DOTALL)
+
+
+def test_ci_tests_the_macos_development_host_on_a_pinned_toolchain():
+    job = jobs(CI.read_text())["test-macos"]
+    assert re.search(r"^    runs-on: macos-15$", job, flags=re.MULTILINE)
+    assert re.search(r"^    timeout-minutes: 60$", job, flags=re.MULTILINE)
+    # A runner image update must not change the SDK unseen (traps.md,
+    # "macOS 27.0 SDK"): select an explicit Xcode and export its SDK.
+    assert re.search(r"sudo xcode-select -s /Applications/Xcode_[0-9.]+\.app", job)
+    assert 'SDKROOT=$(xcrun --show-sdk-path)' in job
+    assert '>> "$GITHUB_ENV"' in job
+    assert "xcodebuild -version" in job and "xcrun --show-sdk-version" in job
+    assert "brew install openssl@3" in job
+    for step in ("make venv", "make build", "make test", "tools/determinism_gate.py"):
+        assert step in job, step
+    # The HTML browser checks skip on macOS.
+    assert "SIL_TEST_CHROME" not in job
+
+
+def test_support_names_macos_as_a_development_host_without_support():
+    support = (ROOT / "SUPPORT.md").read_text()
+    assert "macOS and Windows are not supported as native hosts." in support
+    assert "### Development host" in support
+    assert "`test-macos`" in support
+    tier = support.split("### Development host", 1)[1].split("\n#", 1)[0]
+    tier = " ".join(tier.split())  # line wraps do not matter
+    for limit in ("release artifact", "determinism guarantee", "Clock shim",
+                  "profiling", "not a valid bit comparison"):
+        assert limit in tier, limit
