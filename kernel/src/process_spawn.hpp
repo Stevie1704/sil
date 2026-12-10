@@ -12,7 +12,7 @@ namespace sil {
 // Between fork and exec the child only reads it (issue #430).
 struct ChildLaunch {
   // argv[0] is the program. A bare name is looked up in the PATH of
-  // `environment`, as execvp does.
+  // `environment` with the rules of execvp; the parent does the search.
   std::vector<std::string> argv;
   // The complete environment of the child, as "NAME=value" entries.
   std::vector<std::string> environment;

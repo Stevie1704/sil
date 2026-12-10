@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <paths.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -20,9 +21,7 @@ namespace sil {
 
 namespace {
 
-// Where libc keeps the environment that execvp passes on. The child replaces
-// it with the prepared one. The parent reads the slot's address before fork,
-// so the child does not call _NSGetEnviron.
+// Where libc keeps this process's environment.
 char ***environment_slot() {
 #if defined(__APPLE__)
   return _NSGetEnviron();
@@ -93,6 +92,56 @@ std::string_view variable_name(std::string_view entry) {
   return entry.substr(0, entry.find('='));
 }
 
+// The PATH of the prepared environment, or the libc default when it has none,
+// as execvp reads it.
+std::string_view search_path(const std::vector<std::string> &environment) {
+  for (const std::string &entry : environment)
+    if (variable_name(entry) == "PATH")
+      return std::string_view(entry).substr(sizeof "PATH");
+  return _PATH_DEFPATH;
+}
+
+// The files that execvp would try for `program`, in its order: a name with a
+// '/' as it is; else the name in each PATH entry, where an empty entry is the
+// working directory.
+std::vector<std::string> exec_candidates(
+    const std::string &program, const std::vector<std::string> &environment) {
+  if (program.empty()) return {};
+  if (program.find('/') != std::string::npos) return {program};
+  std::vector<std::string> candidates;
+  std::string_view path = search_path(environment);
+  for (;;) {
+    const size_t colon = path.find(':');
+    const std::string_view directory = path.substr(0, colon);
+    candidates.push_back(directory.empty()
+                             ? program
+                             : std::string(directory) + "/" + program);
+    if (colon == std::string_view::npos) break;
+    path.remove_prefix(colon + 1);
+  }
+  return candidates;
+}
+
+constexpr const char *kShell = "/bin/sh";
+
+// For a candidate that exec rejects with ENOEXEC, execvp runs it under
+// /bin/sh: `/bin/sh <candidate> <argv[1]...>`.
+std::vector<std::vector<char *>> shell_argvs(
+    const std::vector<std::string> &candidates,
+    const std::vector<std::string> &argv) {
+  std::vector<std::vector<char *>> shells;
+  shells.reserve(candidates.size());
+  for (const std::string &candidate : candidates) {
+    std::vector<char *> shell{const_cast<char *>(kShell),
+                              const_cast<char *>(candidate.c_str())};
+    for (size_t i = 1; i < argv.size(); ++i)
+      shell.push_back(const_cast<char *>(argv[i].c_str()));
+    shell.push_back(nullptr);
+    shells.push_back(std::move(shell));
+  }
+  return shells;
+}
+
 // The calls that the child can fail in. The child reports the index and the
 // errno; the parent turns them into the call name and the strerror text.
 enum class ChildCall : int { Setpgid, Fcntl, Dup2, Chdir, Sigaction, Exec };
@@ -109,21 +158,21 @@ struct ChildFailure {
 //
 // A Native participant thread can hold a libc lock (malloc, the environment)
 // at fork, so the child calls only async-signal-safe functions: setpgid,
-// write, dup2, fcntl, chdir, sigemptyset, sigaction, execvp and _exit. It
+// write, dup2, fcntl, chdir, sigemptyset, sigaction, execve and _exit. It
 // allocates nothing and reads only what the parent prepared in ChildPlan.
 // tests/test_process_spawn_child_path.py checks the calls in this section.
 //
-// execvp with a replaced environment does not allocate: glibc (2.24 and
-// later, posix/execvpe.c) and Apple Libc (gen/FreeBSD/exec.c) build the PATH
-// candidate and the ENOEXEC `/bin/sh` argv on the stack, and both read PATH
-// from the environment that the child set. That PATH lookup in execvp is the
-// only getenv after fork: no other call in this section reads the
-// environment.
+// execvp is not async-signal-safe, so the parent does its PATH search: it
+// builds every candidate file and the `/bin/sh` argv for each, and the child
+// only calls execve on them.
 
 struct ChildPlan {
   char *const *argv;
-  char **envp;
-  char ***environment_slot;
+  char *const *envp;
+  // The files to try, and the /bin/sh argv for each one (exec_candidates).
+  const char *const *candidates;
+  char *const *const *shell_argvs;
+  size_t candidate_count;
   const char *working_directory;
   int stdio_sources[3];  // the pipe ends for descriptors 0, 1 and 2
   int status;            // the write end of the status pipe
@@ -161,6 +210,27 @@ void move_stdio(const int (&sources)[3], int status) {
   // Every source end closes on exec, so the child keeps none of them.
 }
 
+// Tries the candidates as execvp does. It returns only when none of them
+// started, with errno set: EACCES when a candidate was denied, else the last
+// error. ENOENT and ENOTDIR go on to the next candidate; any other error ends
+// the search. A candidate that is not a binary runs under /bin/sh.
+void exec_first_candidate(const ChildPlan &plan) {
+  bool denied = false;
+  errno = ENOENT;
+  for (size_t i = 0; i < plan.candidate_count; ++i) {
+    execve(plan.candidates[i], plan.argv, plan.envp);
+    if (errno == ENOEXEC) {
+      execve(kShell, plan.shell_argvs[i], plan.envp);
+      return;
+    }
+    if (errno == EACCES)
+      denied = true;
+    else if (errno != ENOENT && errno != ENOTDIR)
+      return;
+  }
+  if (denied) errno = EACCES;
+}
+
 [[noreturn]] void run_child(const ChildPlan &plan) {
   // Keep every descendant in a group owned by this Process participant. Set
   // the group before all other pre-exec work (#289).
@@ -175,8 +245,7 @@ void move_stdio(const int (&sources)[3], int status) {
   sigemptyset(&default_action.sa_mask);
   if (sigaction(SIGPIPE, &default_action, nullptr) != 0)
     exit_child(plan.status, ChildCall::Sigaction);
-  *plan.environment_slot = plan.envp;
-  execvp(plan.argv[0], plan.argv);
+  exec_first_candidate(plan);
   exit_child(plan.status, ChildCall::Exec);
 }
 
@@ -248,7 +317,17 @@ std::vector<std::string> environment_with(
 SpawnedChild spawn_child(const ChildLaunch &launch,
                          const std::function<bool()> &stop_waiting) {
   const std::vector<char *> argv = null_terminated(launch.argv);
-  std::vector<char *> envp = null_terminated(launch.environment);
+  const std::vector<char *> envp = null_terminated(launch.environment);
+  const std::vector<std::string> candidates = exec_candidates(
+      launch.argv.empty() ? std::string() : launch.argv[0], launch.environment);
+  const std::vector<std::vector<char *>> shells =
+      shell_argvs(candidates, launch.argv);
+  std::vector<const char *> candidate_paths;
+  std::vector<char *const *> shell_argv_pointers;
+  for (size_t i = 0; i < candidates.size(); ++i) {
+    candidate_paths.push_back(candidates[i].c_str());
+    shell_argv_pointers.push_back(shells[i].data());
+  }
 
   // A failed pipe or fork returns at once; each Pipe closes its own ends.
   Pipe to_child, from_child, child_errors, status;
@@ -257,7 +336,9 @@ SpawnedChild spawn_child(const ChildLaunch &launch,
 
   const ChildPlan plan{argv.data(),
                        envp.data(),
-                       environment_slot(),
+                       candidate_paths.data(),
+                       shell_argv_pointers.data(),
+                       candidates.size(),
                        launch.working_directory.c_str(),
                        {to_child.read.get(), from_child.write.get(),
                         child_errors.write.get()},

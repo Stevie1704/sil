@@ -15,12 +15,13 @@ SOURCE = ROOT / "kernel" / "src" / "process_spawn.cpp"
 BEGIN = "// --- child path: from fork to exec"
 END = "// --- end of the child path"
 
-# POSIX lists each of these as async-signal-safe, except execvp: glibc and
-# Apple Libc implement it without allocation (see the section's comment).
+# POSIX lists each of these as async-signal-safe. execvp is not in the list:
+# the parent resolves the PATH search, and the child calls execve.
 SAFE_CALLS = {"setpgid", "write", "dup2", "fcntl", "chdir", "sigemptyset",
-              "sigaction", "execvp", "_exit"}
+              "sigaction", "execve", "_exit"}
 # The section's own functions, and the language words that take parentheses.
-LOCAL_CALLS = {"exit_child", "move_stdio", "run_child"}
+LOCAL_CALLS = {"exit_child", "move_stdio", "exec_first_candidate",
+               "run_child"}
 LANGUAGE = {"if", "for", "while", "sizeof", "char", "int", "unsigned",
             "return"}
 

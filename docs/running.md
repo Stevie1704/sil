@@ -484,6 +484,16 @@ argument with a `/` that names a file in the Manifest directory, such as
 records that path. A bare word, such as `data.csv`, reaches the participant
 unchanged.
 
+The runner starts the file with `execve`. When the first word is still a bare
+name at that time, for example the program of a `sil-run-diagnostics` launch
+wrapper, the runner searches the `PATH` of the child's environment before it
+starts the child. The rules are the rules of `execvp`: each `PATH` entry in
+order, an empty entry for the working directory, and the system default path
+when `PATH` is not set. A file that the system cannot execute directly
+(`ENOEXEC`) runs under `/bin/sh`. Compatibility (#430): the child called
+`execvp` before. The search and the started file do not change. Only the
+search now occurs before `fork`, because `execvp` is not async-signal-safe.
+
 In `full` mode, `sil-run` digests each distinct input file once for each Run.
 Participants that name the same file, directly or through a symbolic link, share
 one digest. Each Run starts a new digest pass, so a file that changed between
