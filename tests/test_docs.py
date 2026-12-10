@@ -68,6 +68,16 @@ def test_docs_ci_prints_the_adopter_ci_page(installed_python: Path, tmp_path: Pa
     assert proc.stdout.startswith("# Run regression bundles in CI\n")
 
 
+def test_docs_first_run_prints_the_first_run_paths(
+    installed_python: Path, tmp_path: Path,
+):
+    proc = _sil_docs(installed_python, "first-run", cwd=tmp_path)
+
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.startswith("# First Run\n")
+    assert "<!-- first-run:process -->" in proc.stdout
+
+
 def test_docs_path_prints_a_directory_an_agent_can_search(
     installed_python: Path, tmp_path: Path,
 ):
