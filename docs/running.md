@@ -314,7 +314,7 @@ line. It does not change the exit code.
 | `guard` | a Participant exceeded a Step-protocol size guard |
 | `participant` | a Participant reported its own failure (`fail`, or a failed test assertion) |
 | `interrupted` | `sil-run` received a termination signal |
-| `run` | any other Run failure, for example a full subscriber route. When a Process participant published the Message, the report gives that Participant and its Step. When a Replay participant published the Message or could not read its Recording, the report gives that Participant and the Virtual time of the publish, with `step_index` `null` |
+| `run` | any other Run failure, for example a full subscriber route, or a failed `poll` or `read` on the pipes of a Process participant. The message of a failed system call names it and its system error, for example `participant 'controller': cannot read stdout during Step 1 at virtual time 10000000 ns: Bad file descriptor`. Before #432 a failed `read` was reported as `exit`, for a child that may still run. When a Process participant published the Message, the report gives that Participant and its Step. When a Replay participant published the Message or could not read its Recording, the report gives that Participant and the Virtual time of the publish, with `step_index` `null` |
 
 The runner reads the stderr of each Process participant through a pipe. It
 writes what it reads to its own stderr unchanged, and keeps only the tail for

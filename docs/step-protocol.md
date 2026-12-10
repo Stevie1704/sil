@@ -400,7 +400,17 @@ Inputs arrive already merged in global publish order; transport handling never
 reorders them.
 
 Arena creation or mapping failure is a Manifest/environment error and
-exits with status 2 before the participant starts. A stale `shm_seq`, an arena
+exits with status 2 before the participant starts. The kernel reserves the
+blocks of each Arena and of the clock region when it creates the file
+(`posix_fallocate` on Linux, `fcntl(F_PREALLOCATE)` and `ftruncate` on macOS).
+A temp file system without room for an Arena therefore fails at startup, and
+the diagnostic names the failed call, the file and the system error, for
+example `posix_fallocate failed for '/tmp/sil_arena_Ab12Cd': No space left on
+device`. A clock region that cannot be created is a Run failure (exit 1) with
+the same detail. Before #432 the file was sparse: on Linux a full file system
+ended the runner with `SIGBUS` at the first write, with no diagnostic. The file
+contents stay zero and the layout does not change, so the change is compatible
+for a conforming child. A stale `shm_seq`, an arena
 length beyond capacity, or a payload beyond capacity is a runtime failure and
 exits with status 1. The diagnostics identify the participant and, where
 applicable, the channel.

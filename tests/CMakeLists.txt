@@ -298,7 +298,11 @@ add_library(toy_multitask MODULE fixtures/participants/toy_multitask.cpp)
 # Registers the Tasks its config lists and marks each Activation, for the
 # scheduler trace tests (#404).
 add_library(trace_tasks MODULE fixtures/participants/trace_tasks.cpp)
-foreach(toy toy_producer toy_accumulator toy_thrower toy_multitask trace_tasks)
+# Breaks the runner's read end of a Process participant's stdout, so a failed
+# read is tested through a Run (#432).
+add_library(stdout_breaker MODULE fixtures/participants/stdout_breaker.cpp)
+foreach(toy toy_producer toy_accumulator toy_thrower toy_multitask trace_tasks
+    stdout_breaker)
   add_dependencies(${toy} toy_messages)
   target_include_directories(${toy} PRIVATE ${PROJECT_SOURCE_DIR}/include ${SIL_GEN_DIR})
   target_link_libraries(${toy} PRIVATE nlohmann_json::nlohmann_json)
