@@ -27,9 +27,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libssl-dev
 
+      # A compiler warning fails CI (#438). User and release builds keep
+      # warnings as warnings, so a newer compiler there cannot fail them.
       - name: Build kernel
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build build -j "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Run C++ unit tests
@@ -98,6 +101,12 @@ jobs:
       - name: Set up Python environment
         run: make venv
 
+      # A compiler warning fails CI (#438). `make build` keeps this cache.
+      - name: Configure the kernel build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
       - name: Build kernel
         run: make build
 
@@ -131,6 +140,12 @@ jobs:
       - name: Set up Python environment
         run: make venv
 
+      # A compiler warning fails CI (#438). `make build` keeps this cache.
+      - name: Configure the kernel build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
       # An unlimited -j can run out of memory on arm64 hosts (#407).
       - name: Build kernel
         run: make build JOBS=4
@@ -144,3 +159,66 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}/python/src
         run: .venv/bin/python tools/determinism_gate.py
+
+  # ASan and UBSan on the kernel, the Clock shim and the source-scope observer
+  # (#438). It runs in parallel to `test` and does not gate the Docker build.
+  # The pytest subset drives sil-run with Native participants, Arenas and the
+  # source-scope observer. Excluded: Runs that preload the Clock shim (the
+  # ClockShim test classes, tests/test_clock_shim.py). An ASan shim preloaded
+  # into an uninstrumented process such as Python stops at load ("ASan runtime
+  # does not come first"), see docs/agents/traps.md. Tests that load fixture
+  # libraries into Python through ctypes are not in the subset for the same
+  # reason. tests/lsan_suppressions.txt says why Participant state may leak.
+  sanitize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan_suppressions.txt
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      # docs/agents/traps.md, "ASan on the ubuntu-26.04 runner": ASan shadow
+      # memory can collide with a mapping under 32-bit mmap randomization.
+      - name: Limit mmap randomization for AddressSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Install the build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev \
+            python3-venv
+
+      - name: Set up Python environment
+        run: make venv
+
+      - name: Build the sanitized kernel
+        run: |
+          cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          cmake --build build-sanitize -j "$(getconf _NPROCESSORS_ONLN)"
+
+      - name: Run C++ unit tests
+        run: ctest --test-dir build-sanitize --output-on-failure
+
+      # SIL_BUILD_DIR is absolute: Manifests name libraries by that path, and
+      # sil-run resolves them from each Participant's working directory.
+      - name: Run the sanitizer test subset
+        env:
+          SIL_SKIP_BUILD: "1"
+          SIL_BUILD_DIR: ${{ github.workspace }}/build-sanitize
+        run: |
+          .venv/bin/python -m pytest -v -rs -k "not ClockShim" \
+            tests/test_determinism.py \
+            tests/test_step_protocol.py \
+            tests/test_region_lifetime.py \
+            tests/test_protocol_limits.py \
+            tests/test_bounded_routes.py \
+            tests/test_replayer.py \
+            tests/test_run_boundary.py \
+            tests/test_failure_report.py \
+            tests/test_source_scope_capture.py \
+            tests/test_source_scope_contract.py
