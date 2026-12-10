@@ -221,6 +221,8 @@ def test_replay_route_overflow_names_the_replay_and_virtual_time(
     assert report["participant"] == "rep"
     assert report["virtual_time_ns"] == FAIL_AT_NS
     assert report["step_index"] is None
+    assert report["message"].startswith(
+        "participant 'rep': subscriber route capacity exceeded: ")
     assert "publisher 'rep'" in report["message"]
     assert "policy 'fail'" in report["message"]
     assert report["message"].endswith(" at virtual time 30000000 ns")
@@ -391,10 +393,34 @@ def test_stdout_read_failure_names_the_step_and_the_errno_text(
     assert proc.returncode == 1, proc.stderr
     report = json.loads(report_path.read_text())
     assert report["message"] == (
-        "participant 'controller': cannot read stdout during Step 1 at "
+        "participant 'controller': read stdout failed during Step 1 at "
         "virtual time 10000000 ns: Bad file descriptor")
     assert report["category"] == "run"
     assert report["participant"] == "controller"
     assert report["step_index"] == 1
     assert report["virtual_time_ns"] == STEP_PERIOD_NS
     assert "exited unexpectedly" not in proc.stderr
+
+
+def test_exec_failure_is_a_spawn_failure_with_the_errno_text(
+    sil_run, tmp_path
+):
+    # The file is executable, so the Manifest accepts it, but exec cannot
+    # find its interpreter. The child reports the errno, and the runner
+    # names it.
+    program = tmp_path / "missing_interpreter"
+    program.write_text("#!/nonexistent/interpreter\n")
+    program.chmod(0o755)
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process("controller", command=[str(program)],
+                         step_period_ns=STEP_PERIOD_NS)
+    proc, report_path = run(
+        sil_run, manifest.write(tmp_path / "m.json").path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "spawn"
+    assert report["participant"] == "controller"
+    assert report["step_index"] is None
+    assert report["message"] == (
+        "participant 'controller': exec failed: No such file or directory")

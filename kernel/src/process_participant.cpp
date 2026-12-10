@@ -646,8 +646,8 @@ ProcessParticipant::ProcessParticipant(Engine &engine, const std::string &name,
     (void)fcntl(child_stderr_, F_SETFL,
                 fcntl(child_stderr_, F_GETFL) | O_NONBLOCK);
     // A started child and all its descendants share this group. A child whose
-    // setpgid failed exited before exec, so no live participant stays in the
-    // runner's group.
+    // setpgid failed made spawn_child fail, so no live participant stays in
+    // the runner's group.
     process_group_id_ = pid_;
     alive_ = true;
     diagnostics::process_spawned(name, pid_, forked);
@@ -885,7 +885,7 @@ void ProcessParticipant::reject_unrequested_output() {
   int ready;
   do ready = poll(&descriptor, 1, 0);
   while (ready < 0 && errno == EINTR);
-  if (ready < 0) throw system_call_failure("poll failed", errno);
+  if (ready < 0) throw system_call_failure("poll", errno);
   // End of file sets only POLLHUP on Linux; the next request finds that exit.
   if (ready == 0 || (descriptor.revents & POLLIN) == 0) return;
   char byte;
@@ -1006,7 +1006,7 @@ std::string ProcessParticipant::read_line(
       if (run_interrupted()) throw RunError(run_interrupt_message());
       continue;
     }
-    if (n < 0) throw system_call_failure("cannot read stdout", errno);
+    if (n < 0) throw system_call_failure("read stdout", errno);
     if (n == 0) throw unexpected_exit();
     append_checked(buf, size_t(n));
   }
@@ -1055,7 +1055,7 @@ void ProcessParticipant::wait_for(
     const int ready = poll(descriptors, 2, static_cast<int>(wait.count()));
     // The top of the loop decides between a timeout and another wait.
     if (ready == 0 || (ready < 0 && errno == EINTR)) continue;
-    if (ready < 0) throw system_call_failure("poll failed", errno);
+    if (ready < 0) throw system_call_failure("poll", errno);
     if (descriptors[1].revents != 0) drain_stderr();
     if (descriptors[0].revents != 0) return;
   }
@@ -1108,10 +1108,10 @@ ParticipantRunError ProcessParticipant::failure(
 }
 
 ParticipantRunError ProcessParticipant::system_call_failure(
-    const std::string &action, int error) {
-  return failure(FailureCategory::Run, "participant '" + name_ + "': " +
-                                           action + step_context() + ": " +
-                                           std::strerror(error));
+    const std::string &call, int error) {
+  return failure(FailureCategory::Run,
+                 "participant '" + name_ + "': " + call + " failed" +
+                     step_context() + ": " + std::strerror(error));
 }
 
 ParticipantRunError ProcessParticipant::unexpected_exit() {
@@ -1140,7 +1140,10 @@ std::string ProcessParticipant::step_context() const {
 int ProcessParticipant::terminate_child() {
   if (!alive_) return 0;
   ChildProcessGroup group = send_shutdown();
-  return reap_child(group, /*grace=*/true);
+  close_stdout();
+  const int wait_status = group.terminate();
+  release_child(group);
+  return wait_status;
 }
 
 ChildProcessGroup ProcessParticipant::send_shutdown() {
@@ -1194,20 +1197,17 @@ void ProcessParticipant::discard_stdout() {
     const ssize_t n = read(child_stdout_, buf, sizeof buf);
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    if (n <= 0) {
-      close(child_stdout_);
-      child_stdout_ = -1;
-      return;
-    }
+    if (n <= 0) close_stdout();  // EOF or error: the loop ends.
   }
 }
 
-int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
-  if (child_stdout_ >= 0) {
-    close(child_stdout_);
-    child_stdout_ = -1;
-  }
-  const int wait_status = grace ? group.terminate() : group.escalate();
+void ProcessParticipant::close_stdout() {
+  if (child_stdout_ < 0) return;
+  close(child_stdout_);
+  child_stdout_ = -1;
+}
+
+void ProcessParticipant::release_child(ChildProcessGroup &group) {
   diagnostics::process_reaped(name_, pid_, group.usage());
   // Whatever the child wrote before it exited is forwarded and kept here.
   // A descendant that escaped the group can hold the pipe open, so this read
@@ -1226,19 +1226,30 @@ int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
   arenas_.release();
   clock_region_ = MappedRegion();
   working_directory_.reset();
-  return wait_status;
 }
 
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
   reject_unrequested_output();
+  const ShutdownExit ended = stop_child();
+  check_shutdown_exit(ended.waited, ended.wait_status);
+}
+
+ProcessParticipant::ShutdownExit ProcessParticipant::stop_child() {
   // The bound starts before the shutdown line, as a Step deadline does.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
   const ExitWait waited = wait_for_exit(group, deadline);
+  close_stdout();
   // The child already had its time: a late child is ended at once.
-  const int wait_status =
-      reap_child(group, /*grace=*/waited == ExitWait::Exited);
+  const int wait_status = waited == ExitWait::Exited ? group.terminate()
+                                                     : group.escalate();
+  release_child(group);
+  return {waited, wait_status};
+}
+
+void ProcessParticipant::check_shutdown_exit(ExitWait waited,
+                                             int wait_status) {
   if (waited == ExitWait::Interrupted)
     throw RunError(run_interrupt_message());
   const std::string after_step =

@@ -60,6 +60,16 @@ class ProcessParticipant {
 
   // How the bounded wait of `shutdown` for the direct child ended.
   enum class ExitWait { Exited, TimedOut, Interrupted };
+  struct ShutdownExit {
+    ExitWait waited;
+    int wait_status;
+  };
+  // Sends `shutdown`, waits for the child within the deadline, then reaps
+  // the group and releases the child's resources.
+  ShutdownExit stop_child();
+  // Throws the failure for an interrupted wait, a missed deadline, a non-zero
+  // exit status or a signal. A clean exit returns.
+  void check_shutdown_exit(ExitWait waited, int wait_status);
   // Writes the shutdown line, best effort, and closes the child's stdin.
   ChildProcessGroup send_shutdown();
   // Waits for the direct child to exit until `deadline`, or without a limit.
@@ -67,9 +77,12 @@ class ProcessParticipant {
   ExitWait wait_for_exit(ChildProcessGroup &group,
                          const std::optional<Clock::time_point> &deadline);
   void discard_stdout();
-  // Reaps the group, with the fixed grace when `grace` is set and with an
-  // immediate escalation otherwise, then releases the child's resources.
-  int reap_child(ChildProcessGroup &group, bool grace);
+  // Closes the runner's end of the child's stdout. Call it before the group
+  // is reaped.
+  void close_stdout();
+  // After the group is reaped: drains and closes the child's stderr and
+  // releases the child's regions and working directory.
+  void release_child(ChildProcessGroup &group);
   // The `--participant-timeout-ms` deadline from now; absent without one.
   std::optional<Clock::time_point> deadline_from_now() const;
   // `step_time` is absent for the initialization response and otherwise
@@ -116,8 +129,9 @@ class ProcessParticipant {
   // ended. Every "exited unexpectedly" diagnostic is made here.
   ParticipantRunError unexpected_exit();
   // A failed system call on this Participant's pipes, with its system error.
-  // The child may still run, so this is a Run failure, not an exit.
-  ParticipantRunError system_call_failure(const std::string &action, int error);
+  // `call` names the call, for example "poll" or "read stdout". The child may
+  // still run, so this is a Run failure, not an exit.
+  ParticipantRunError system_call_failure(const std::string &call, int error);
   // "Step <i> at virtual time <t> ns" for the last Step sent. Only valid
   // after the first Step.
   std::string last_step() const;

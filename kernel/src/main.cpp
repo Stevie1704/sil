@@ -365,6 +365,9 @@ void write_diagnostics(const std::filesystem::path &path,
 #endif
 
 int run(int argc, char **argv) {
+  // Before the runner opens anything, so no file or pipe takes the number of
+  // a closed standard descriptor and gets the runner's output.
+  if (!sil::open_closed_standard_descriptors()) return kExitRunFailure;
   const int report = report_version(argc, argv);
   if (report >= 0) return report;
 

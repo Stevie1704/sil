@@ -307,14 +307,22 @@ line. It does not change the exit code.
 | `category` | Meaning |
 | --- | --- |
 | `manifest` | the Run was rejected before any Participant was stepped (exit `2`) |
-| `spawn` | the runner could not create the pipes or the process for a Process participant. The message names the failed call and its system error, for example `pipe failed: Too many open files`. A command that cannot be executed exits with status `127` after it writes `sil: exec participant: errno <number>` to its stderr, and the report gives `exit` with no Step |
+| `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fork`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
 | `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, a `ready` line that is not a JSON object, a second response line for one request, or invalid base64 `data` |
 | `timeout` | a Participant missed its response deadline (`--participant-timeout-ms`), or a Process participant did not exit within that bound after `shutdown`. `signal` gives the signal with which the runner ended it |
 | `exit` | a Process participant exited or was killed by a signal before the runner shut it down, or exited non-zero or died on a signal that the runner did not send at shutdown |
 | `guard` | a Participant exceeded a Step-protocol size guard |
 | `participant` | a Participant reported its own failure (`fail`, or a failed test assertion) |
 | `interrupted` | `sil-run` received a termination signal |
-| `run` | any other Run failure, for example a full subscriber route, or a failed `poll` or `read` on the pipes of a Process participant. The message of a failed system call names it and its system error, for example `participant 'controller': cannot read stdout during Step 1 at virtual time 10000000 ns: Bad file descriptor`. Before #432 a failed `read` was reported as `exit`, for a child that may still run. When a Process participant published the Message, the report gives that Participant and its Step. When a Replay participant published the Message or could not read its Recording, the report gives that Participant and the Virtual time of the publish, with `step_index` `null` |
+| `run` | any other Run failure. Examples are a full subscriber route, or a failed `poll` or `read` on the pipes of a Process participant. The message of a failed system call names the call and its system error, for example `participant 'controller': read stdout failed during Step 1 at virtual time 10000000 ns: Bad file descriptor`. When a Process participant published the Message, the report gives that Participant and its Step. When a Replay participant published the Message or could not read its Recording, the report gives that Participant and the Virtual time. Its `step_index` is `null` |
+
+Compatibility notes:
+
+- A command that cannot be executed was reported as `exit` with status `127`
+  and no Step. Now it is a `spawn` failure that names `exec` and its system
+  error.
+- #432: a failed `read` on the pipes of a Process participant was reported as
+  `exit`, although the child could still run. Now it is a `run` failure.
 
 The runner reads the stderr of each Process participant through a pipe. It
 writes what it reads to its own stderr unchanged, and keeps only the tail for
@@ -338,9 +346,11 @@ the existing unlimited-wait behavior.
 The same bound applies to the wait for each Process participant to exit after
 the `shutdown` line (#428). A participant that is still running when it
 expires fails the Run with category `timeout`. Without the option, the runner
-waits until the participant exits. Before #428 the runner gave about 2 s and
-then reported the signal it sent as category `exit`; see
-[the Step protocol](step-protocol.md) for the compatibility of this change.
+waits until the participant exits.
+
+Compatibility (#428): before, the runner gave about 2 s and then reported the
+signal that it sent as category `exit`. [The Step protocol](step-protocol.md)
+gives the full compatibility note.
 
 To hold a debugger stop in one Process participant without a deadline failure,
 start the Run with `sil-run-diagnostics` and name that participant (#367):
@@ -938,9 +948,9 @@ set the run's realtime `epoch_ns` (calendar time, ns since 1970) that
 realtime-class reads are offset from. `epoch_ns + duration_ns` must not exceed
 2^64 − 1; otherwise the realtime clock would wrap to 1970 inside the run.
 `sil-run` and `sil manifest validate` reject such a Manifest as a Manifest
-error (exit 2) that names both keys. This check is new: it rejects only
-Manifests whose realtime clock already ran backwards. Every other Manifest,
-with or without `epoch_ns`, is unchanged, and so is its hash:
+error (exit 2) that names both keys. Compatibility (#434): this check
+rejects only Manifests whose realtime clock already ran backwards. Every
+other Manifest, with or without `epoch_ns`, is unchanged, and so is its hash:
 
 ```python
 m = Manifest(duration_ns=30_000_000, epoch_ns=1_700_000_000_000_000_000)
