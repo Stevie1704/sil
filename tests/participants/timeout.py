@@ -179,7 +179,7 @@ def main(mode: str, observer: str | None = None) -> None:
                     }), flush=True)
                 else:
                     if mode == "slow":
-                        time.sleep(0.03)
+                        time.sleep(0.2)
                     if mode == "hold" and message["t"] == 0:
                         # A debugger stop longer than a 1 s deadline.
                         time.sleep(1.5)

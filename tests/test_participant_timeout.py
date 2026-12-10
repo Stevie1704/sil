@@ -134,11 +134,13 @@ def test_timeout_during_step_reports_virtual_time(sil_run, tmp_path):
 
 
 def test_each_step_gets_a_fresh_deadline(sil_run, tmp_path):
+    # Each Step sleeps 200 ms, so three Steps need 600 ms in sum. Each Step
+    # fits its own 500 ms deadline, with margin for a slow CI host.
     proc = _run(
         sil_run,
         timeout_manifest(tmp_path, "slow", duration_ns=3),
         "--participant-timeout-ms",
-        "100",
+        "500",
         "--no-recording",
     )
 
