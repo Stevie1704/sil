@@ -7,11 +7,11 @@
  * the Channel's Schema. The client does not decode Schema fields.
  *
  * The client also carries Channels with `transport: "shm"`. It maps each
- * Arena at `init`, answers `ready` with protocol 2 when the `init` offers 2
- * (else 1), and strides the slots by `16 + shm_capacity`. The participant
- * does not see the transport: an Arena input has the same `data` and `size`
- * as an inline one, and `sil_step_publish` fills the Arena slots first, then
- * falls back to inline. A stale or over-capacity Arena input answers the
+ * Arena at `init` and strides the slots by `16 + shm_capacity`. It answers
+ * `ready` with protocol 2 when the `init` offers 2, else with protocol 1.
+ * The participant does not see the transport. An Arena input has the same
+ * `data` and `size` as an inline one. `sil_step_publish` fills the Arena
+ * slots first, then falls back to inline. A stale or over-capacity Arena input answers the
  * Step with `fail` (a Run failure).
  *
  * Link the static library `sil_step_client`. The client writes only protocol
@@ -54,7 +54,8 @@ typedef enum sil_step_failure {
    * reports a Manifest error (exit 2). */
   SIL_STEP_FAIL_MANIFEST,
   /* The participant accepted the contract, but its own work failed. The
-   * kernel reports a Run failure (exit 1). */
+   * kernel reports a Run failure (exit 1). This is the class of an `init`
+   * failure that does not call `sil_step_fail`. */
   SIL_STEP_FAIL_RUN
 } sil_step_failure;
 
@@ -85,9 +86,9 @@ typedef struct sil_step_callbacks {
 int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks);
 
 /* Append one output Message of the current Step. The client copies the bytes
- * and keeps the order of the calls. Returns 0, or -1 when no Step is active,
- * memory is not available, or the payload is larger than the Channel's Arena
- * slot (then the reason is set). */
+ * and keeps the order of the calls. Returns 0, or -1 when no Step is active
+ * or memory is not available. Also returns -1, with the reason set, when the
+ * Channel is an Arena-backed input or the payload is larger than its slot. */
 int sil_step_publish(sil_step_client *client, const char *channel,
                      const void *data, size_t size);
 

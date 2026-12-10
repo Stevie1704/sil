@@ -4,7 +4,8 @@
 
 A result is `pass`, `failure`, `error` or `skipped`. Exit 1, with one line for
 each difference, when a case has another result, has no testcase, or is not
-expected. Standard library only: the CI runner has no SiL installation.
+expected. Exit 2 when the arguments are wrong or the file cannot be read.
+Standard library only: the CI runner has no SiL installation.
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ def main(argv: list[str]) -> int:
         sys.stderr.write(__doc__)
         return 2
     expected = dict(item.split("=", 1) for item in argv[1:])
-    found = results(argv[0])
+    try:
+        found = results(argv[0])
+    except (OSError, ElementTree.ParseError) as e:
+        sys.stderr.write(f"cannot read {argv[0]}: {e}\n")
+        return 2
     differences = [f"{name}: expected {expected.get(name, MISSING)}, "
                    f"got {found.get(name, MISSING)}"
                    for name in [*expected, *(name for name in found if name not in expected)]

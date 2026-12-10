@@ -123,8 +123,8 @@ again.
 
 The example prepares, seals and runs in one job, so the case list only
 detects a change between `seal` and the matrix. To detect a change between
-jobs, seal once, keep `cases.json` with its digests under version control
-in your repository, and keep the sealed bundles at the same path.
+jobs, seal once and keep `cases.json` with its digests under version
+control. Keep the sealed bundles at the same path.
 
 ## Exit codes
 

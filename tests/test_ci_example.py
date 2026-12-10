@@ -64,6 +64,16 @@ def test_the_junit_check_refuses_an_unexpected_case(tmp_path: Path):
     assert proc.stderr.splitlines() == ["extra: expected no testcase, got error"]
 
 
+def test_the_junit_check_refuses_a_missing_or_malformed_file(tmp_path: Path):
+    malformed = tmp_path / "junit.xml"
+    malformed.write_text("<testsuite><testcase", encoding="utf-8")
+    for junit in (tmp_path / "absent.xml", malformed):
+        proc = _check(junit, "library=pass")
+        assert proc.returncode == 2
+        assert proc.stderr.startswith(f"cannot read {junit}: ")
+        assert "Traceback" not in proc.stderr
+
+
 def test_the_example_job_pins_the_image_by_digest_and_keeps_results_on_failure():
     job = EXAMPLE.read_text()
     assert re.search(r"SIL_IMAGE: ghcr\.io/stevie1704/sil@sha256:[0-9a-f]{64}\n", job)

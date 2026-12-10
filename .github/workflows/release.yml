@@ -34,6 +34,7 @@ on:
       - 'docs/adas-reference.md'
       - 'docs/agent-guide.md'
       - 'docs/channels.md'
+      - 'docs/ci.md'
       - 'docs/comparison.md'
       - 'docs/container.md'
       - 'docs/diagnostics-report.md'
