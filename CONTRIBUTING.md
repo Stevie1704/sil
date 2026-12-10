@@ -71,7 +71,7 @@ there first. After a change to the `dev` extra, or to update the versions,
 make the lock again and commit it:
 
 ```sh
-uv pip compile python/pyproject.toml --extra dev --universal --python-version 3.11 -o python/requirements-dev.lock
+uv pip compile --upgrade python/pyproject.toml --extra dev --universal --python-version 3.11 -o python/requirements-dev.lock
 ```
 
 Then run the lint gate, as CI does. It checks `python/src`, `tools` and
