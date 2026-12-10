@@ -38,6 +38,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import sil.manifest
+from sil import strict_json
 from sil.participant import ManifestError
 
 from sil.fmi.archive import Extraction
@@ -464,9 +465,11 @@ def read_mapping(path: Path) -> dict:
         return MappingError(f"mapping {str(path)!r} {problem}")
 
     try:
-        document = json.loads(path.read_text())
+        document = strict_json.loads(path.read_text())
     except OSError as error:
         raise MappingError(f"cannot read mapping {str(path)!r}: {error}")
+    except strict_json.StrictViolation as error:
+        raise MappingError(f"mapping {str(path)!r}: {error}")
     except json.JSONDecodeError as error:
         raise refuse(f"is not JSON: {error}")
     if not isinstance(document, dict):

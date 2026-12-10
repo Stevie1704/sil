@@ -362,6 +362,20 @@ def test_only_a_calculated_digest_binds_a_side_car(tmp_path, schema, recording,
     assert receipt["completeness"]["run_outcome"] == outcome
 
 
+@pytest.mark.parametrize("exit_code", ['1, "run_exit_code": 0', "NaN"],
+                         ids=["repeated-key", "non-finite"])
+def test_a_side_car_that_is_not_strict_json_binds_nothing(tmp_path, exit_code):
+    source = write_source(tmp_path / "run.mcap", TWO, {"a": "s.A"}, [])
+    sidecar = source.with_name(source.name + ".provenance.json")
+    recording = json.dumps({"sha256": sha256(source)})
+    sidecar.write_text(f'{{"schema_version": 1, "run_exit_code": {exit_code}, '
+                       f'"recording": {recording}}}')
+
+    receipt = export_recording(source, tmp_path / "out.mcap")
+
+    assert receipt["completeness"]["run_outcome"] == "unknown"
+
+
 def test_output_metadata_binds_the_source_digest_and_profile(tmp_path):
     source = write_source(tmp_path / "run.mcap", TWO, {"a": "s.A"}, [])
     out = tmp_path / "out.mcap"

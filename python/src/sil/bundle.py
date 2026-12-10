@@ -529,9 +529,11 @@ def _read_lock(root: Path, expected: str | None) -> dict:
     path = root / LOCK
     try:
         data = path.read_bytes()
-        lock = json.loads(data)
+        lock = strict_json.loads(data)
     except OSError:
         raise Refusal(f"{root} is not sealed: {LOCK} is missing; run `{PROG} seal`")
+    except strict_json.StrictViolation as error:
+        raise Refusal(f"{LOCK}: {error}")
     except ValueError as error:
         raise Refusal(f"{LOCK} is not JSON: {error}")
     if expected is not None and hashlib.sha256(data).hexdigest() != expected:

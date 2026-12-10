@@ -178,6 +178,18 @@ def test_a_malformed_lock_refuses_the_bundle(library_bundle, runtime):
     assert "is not a sil_bundle_lock 1" in proc.stderr
 
 
+def test_a_lock_that_repeats_a_key_refuses_the_bundle(library_bundle, runtime):
+    # The kept value would hide what the seal wrote first.
+    lock_path = library_bundle / "bundle.lock.json"
+    lock_path.write_text(lock_path.read_text().replace(
+        "{", '{"root": "/elsewhere", ', 1))
+
+    proc = sil_bundle(runtime, "verify", library_bundle)
+
+    assert proc.returncode == 2
+    assert "bundle.lock.json: object '' repeats key 'root'" in proc.stderr
+
+
 def test_an_unsealed_file_in_the_bundle_refuses_it(library_bundle, runtime):
     (library_bundle / "extra.py").write_text("")
 
