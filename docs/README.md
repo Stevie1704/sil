@@ -36,6 +36,7 @@ agent.
 | Open a Recording in an external viewer such as Foxglove, or play it to Foxglove's playback controls | [Visualization export and served playback](visualization.md) |
 | Compare outputs against a reference trajectory | [Comparisons](comparison.md) |
 | Seal and run regression cases and matrices | [Regression bundles](regression-bundles.md) |
+| Run a sealed regression matrix in GitHub Actions with the pinned image | [Regression bundles in CI](ci.md) |
 | Run one Manifest in a Linux container | [Container deployment](container.md) |
 | Find acceptance evidence and maintained models | [Acceptance proofs](acceptance.md) |
 | Understand routing measurements and memory costs | [Performance](performance.md), [routing baseline](bench/routing-baseline.md), [large-message baseline](bench/large-message-routing-baseline.md), [diagnostics overhead](bench/diagnostics-overhead.md), [record mode digest](bench/record-mode-digest.md), [provenance qualification](bench/provenance-qualification.md), [ADAS execution cost](../proofs/adas-cost/README.md) |
@@ -67,6 +68,8 @@ agent.
   status when an older design statement differs. The
   [live observation and Run control](adr/0005-live-observation-and-run-control.md)
   ADR is accepted: it defers live mode and records its contract. The
+  [SHA-256 backend](adr/0006-sha256-backend-static-openssl.md) ADR links
+  OpenSSL EVP statically for kernel hashing (#325). The
   [source-owned Native scopes](adr/0007-source-owned-native-scope-observer.md)
   ADR accepts the [source-scope contract](proposals/native-source-scopes.md)
   (#360), and it is implemented (#371, #372, #373).

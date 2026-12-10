@@ -147,6 +147,8 @@ PACKAGED_DOCS = {
                       "as Foxglove"),
     "regression-bundles": ("docs/regression-bundles.md",
                            "seal and run regression cases and matrices"),
+    "ci": ("docs/ci.md",
+           "run a sealed regression matrix in GitHub Actions with the pinned image"),
     "container": ("docs/container.md", "run one Manifest in a Linux container"),
     "glossary": ("GLOSSARY.md", "the domain terms SiL uses"),
     "support": ("SUPPORT.md",

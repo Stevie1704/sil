@@ -302,7 +302,7 @@ def docs(tmp_path: Path) -> Path:
 def test_stamp_python_packages_every_doc_listed_as_a_topic(docs: Path):
     topics = json.loads((docs / "topics.json").read_text())
     assert {"agent-guide", "step-protocol", "glossary", "support",
-            "examples", "recording-queries"} <= set(topics)
+            "examples", "recording-queries", "ci"} <= set(topics)
     assert all(summary for summary in topics.values())
     assert {path.stem for path in docs.glob("*.md")} == set(topics)
     assert (docs / "step-protocol.md").read_text().startswith("# Step protocol\n")

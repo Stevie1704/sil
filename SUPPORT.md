@@ -170,6 +170,7 @@ not run, with the reason in the table.
 
 | Feature | Reason | On Linux arm64 |
 | --- | --- | --- |
+| FMI 2.0 Importer | FMI 2.0 has no platform name for Linux arm64 ([binary directories](docs/fmi.md#binary-directories-per-machine-class)). | Refuses with a Manifest error; use FMI 3.0 with `binaries/aarch64-linux/`. |
 | Source scopes (`sil/profile_scopes.py`) | The scope code is qualified on x86-64/glibc only (#320). | Refuses with `source scopes need Linux x86-64/glibc`. |
 | CPU profile (`sil profile --collector cpu`, perf) | perf is qualified on x86-64 only (#319). A perf check on arm64 (#407) failed its source-line and inlined-frame tests. | Refuses with `the cpu collector needs Linux x86-64`. |
 | Function tracing (`proofs/function-tracing`) | The proof uses XRay, which is x86-64 only. | The proof refuses a non-x86-64 host. |
