@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: provenance-qualification-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   BASE: 600fa429dfcca50b11eb5db9b6735d6d52bcea89
   MACHINE: GitHub Actions ubuntu-24.04, x86-64

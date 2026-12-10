@@ -216,3 +216,18 @@ def top_level(workflow: str, key: str) -> str | None:
 def test_every_workflow_grants_only_read_access_by_default(path: Path):
     # Write grants belong to the jobs that need them (release.yml, docs-site.yml).
     assert top_level(path.read_text(), "permissions") == "  contents: read\n"
+
+
+CANCEL_ON_PR = "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+# A shared group also cancels a pending run, so only a pull request shares
+# one: each run on main keeps its `ci` result for the release tag gate.
+PR_GROUP = "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+# Pages publishes only the newest main; a tag run of release.yml has its own ref.
+REF_GROUPED = {"docs-site.yml", "release.yml"}
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_a_new_pull_request_push_cancels_only_its_superseded_run(path: Path):
+    key = "${{ github.ref }}" if path.name in REF_GROUPED else PR_GROUP
+    expected = f"  group: {path.stem}-{key}\n{CANCEL_ON_PR}"
+    assert top_level(path.read_text(), "concurrency") == expected
