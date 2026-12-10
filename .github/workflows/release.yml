@@ -73,7 +73,7 @@ env:
 jobs:
   verify:
     name: Build and smoke-test release shapes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 50
     permissions:
       contents: read
@@ -370,7 +370,7 @@ jobs:
     name: Approve the release and refuse to replace a published version
     if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
     needs: [verify, verify-aarch64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment:
       name: release
@@ -524,7 +524,7 @@ jobs:
     name: Publish the immutable release bundle
     if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
     needs: [verify, verify-aarch64, gate, image]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

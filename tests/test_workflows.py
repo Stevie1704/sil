@@ -55,7 +55,7 @@ def floating_runner_labels(workflow: str) -> dict[str, str]:
     """Jobs whose `runs-on` is missing or names a moving `-latest` image."""
     found = {}
     for name, job in jobs(workflow).items():
-        match = re.search(r"^    runs-on: (\S+)$", job, flags=re.MULTILINE)
+        match = re.search(r"^    runs-on: (.+)$", job, flags=re.MULTILINE)
         label = match.group(1) if match else "<none>"
         if label == "<none>" or label.endswith("-latest"):
             found[name] = label
@@ -67,10 +67,13 @@ def test_a_floating_runner_label_is_found():
     assert floating_runner_labels(fixture) == {"bounded": "ubuntu-latest"}
 
 
-def test_every_ci_job_names_a_pinned_runner_image():
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_every_job_names_a_pinned_runner_image(path: Path):
     # ubuntu-latest moved to 26.04 and changed the interpreter with no commit
-    # here (#439).
-    assert floating_runner_labels(CI.read_text()) == {}
+    # here (#439, #442).
+    workflow = path.read_text()
+    assert floating_runner_labels(workflow) == {}
+    assert not re.search(r"\w-latest\b", workflow)  # also in matrix values
 
 
 DEV_LOCK = "python/requirements-dev.lock"
