@@ -23,6 +23,7 @@ on:
 jobs:
   qualify:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build once and execute all ACC proofs on Linux x86-64
