@@ -17,7 +17,7 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 def jobs(workflow: str) -> dict[str, str]:
     """The text of each job under `jobs:`, by job id."""
     body = workflow.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([A-Za-z0-9_-]+):\n", body, flags=re.MULTILINE)
+    parts = re.split(r"^  ([A-Za-z0-9_-]+):[ \t]*(?:#.*)?\n", body, flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
 

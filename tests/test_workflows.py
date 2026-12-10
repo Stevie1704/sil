@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 from workflow_text import ROOT, WORKFLOWS_DIR, dev_extra, jobs, workflow_jobs
 
-WORKFLOWS = sorted(WORKFLOWS_DIR.glob("*.yml"))
+
+
+def workflow_files(directory: Path) -> list[Path]:
+    return sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+
+
+WORKFLOWS = workflow_files(WORKFLOWS_DIR)
 
 
 def jobs_without_timeout(workflow: str) -> list[str]:
@@ -32,6 +38,17 @@ jobs:
 
 def test_a_job_without_a_job_level_limit_is_found():
     assert jobs_without_timeout(FIXTURE) == ["unbounded"]
+
+
+def test_a_job_id_with_a_trailing_comment_is_found():
+    fixture = FIXTURE.replace("  unbounded:\n", "  unbounded:  # note\n")
+    assert jobs_without_timeout(fixture) == ["unbounded"]
+
+
+def test_workflows_with_either_yaml_extension_are_checked(tmp_path: Path):
+    for name in ("a.yml", "b.yaml", "c.txt"):
+        (tmp_path / name).write_text(FIXTURE)
+    assert [path.name for path in workflow_files(tmp_path)] == ["a.yml", "b.yaml"]
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
@@ -157,7 +174,7 @@ def test_support_names_macos_as_a_development_host_without_support():
 
 def unpinned_uses(workflow: str) -> list[str]:
     """Each `uses:` that names a tag or branch, not a full commit SHA."""
-    refs = re.findall(r"^\s*(?:- )?uses: (\S+)", workflow, flags=re.MULTILINE)
+    refs = re.findall(r"^\s*(?:-\s+)?uses:\s+(\S+)", workflow, flags=re.MULTILINE)
     return [ref for ref in refs if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", ref)]
 
 
@@ -166,6 +183,11 @@ def test_a_tag_pinned_action_is_found():
         "      - uses: actions/checkout@v4\n"
         "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n"
     )
+    assert unpinned_uses(fixture) == ["actions/checkout@v4"]
+
+
+def test_a_tag_pinned_action_after_extra_spaces_is_found():
+    fixture = FIXTURE + "      - uses:   actions/checkout@v4\n"
     assert unpinned_uses(fixture) == ["actions/checkout@v4"]
 
 
