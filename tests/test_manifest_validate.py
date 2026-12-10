@@ -144,6 +144,7 @@ TICKS_INTERCEPTORS = (C, "ticks", "interceptors")
 VALID_CASES = {
     "base": lambda doc: None,
     "epoch": _set(("epoch_ns",), 5),
+    "epoch at the limit": _set(("epoch_ns",), 2**64 - 1 - 20_000_000),
     "latency 0": _set((C, "ticks", "latency_ns"), 0),
     "inline transport written out": _set((C, "ticks", "transport"), "inline"),
     "shm transport with slots": _set((C, "ticks"), {"schema": "toy.Counter",
@@ -179,6 +180,7 @@ INVALID_CASES = {
     "duration not whole": _set(("duration_ns",), 1.5),
     "duration beyond u64": _set(("duration_ns",), 2**64),
     "epoch negative": _set(("epoch_ns",), -1),
+    "epoch overflows duration": _set(("epoch_ns",), 2**64 - 20_000_000),
     "schemas missing": _drop("schemas"),
     "sil_manifest null": _set(("sil_manifest",), None),
     "duration_ns null": _set(("duration_ns",), None),
@@ -349,6 +351,19 @@ def test_validate_rejects_what_sil_run_rejects(case, sil_run, tmp_path):
 
     assert run.returncode == 2, run.stderr
     assert problems, run.stderr
+
+
+def test_an_epoch_that_overflows_with_the_duration_names_both_keys(
+        sil_run, tmp_path):
+    problems, run = _both_verdicts(
+        sil_run, tmp_path,
+        _doc_text(INVALID_CASES["epoch overflows duration"]))
+
+    assert run.returncode == 2
+    assert "epoch_ns" in run.stderr and "duration_ns" in run.stderr
+    assert [p.path for p in problems] == ["/epoch_ns"]
+    assert "duration_ns" in problems[0].message
+    assert problems[0].hint
 
 
 @pytest.mark.parametrize("path, key, pointer", [

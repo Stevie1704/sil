@@ -18,6 +18,7 @@
 
 #include "interceptor.hpp"
 #include "sha256.hpp"
+#include "virtual_time.hpp"
 
 namespace sil {
 
@@ -745,6 +746,10 @@ Manifest load_manifest(const std::filesystem::path &path) {
     // Optional realtime epoch for shimmed participants; absent means 0.
     if (const json *epoch = find_value(doc, "epoch_ns", "manifest"))
       m.epoch_ns = extract<uint64_t>(*epoch, "manifest key 'epoch_ns'");
+    // The shim returns epoch_ns + t for realtime clocks, with t below
+    // duration_ns; a sum that wraps would run that clock backwards.
+    if (!virtual_time_after(m.epoch_ns, m.duration_ns))
+      fail("manifest keys 'epoch_ns' + 'duration_ns' exceed 2^64-1 ns");
 
     const json &schemas = require_object(
         require_value(doc, "schemas", "manifest"),

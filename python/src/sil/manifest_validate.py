@@ -186,9 +186,13 @@ def _check_document(doc, base_dir: Path) -> list[Problem]:
                   f"Set sil_manifest to {MANIFEST_VERSION}.")
     duration = c.required(doc, "duration_ns", ())
     if duration is not None:
-        c.integer(duration, ("duration_ns",), _U64, minimum=1)
+        duration = c.integer(duration, ("duration_ns",), _U64, minimum=1)
     if "epoch_ns" in doc:
-        c.integer(doc["epoch_ns"], ("epoch_ns",), _U64)
+        epoch = c.integer(doc["epoch_ns"], ("epoch_ns",), _U64)
+        if None not in (epoch, duration) and epoch + duration > _U64[1]:
+            c.add(("epoch_ns",),
+                  "epoch_ns + duration_ns exceeds 2^64-1 ns",
+                  f"Set epoch_ns to at most {_U64[1] - duration}.")
 
     schemas, value_schemas = {}, {}
     value = c.required(doc, "schemas", ())
