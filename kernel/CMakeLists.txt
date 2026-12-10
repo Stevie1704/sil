@@ -11,6 +11,7 @@ set(SIL_KERNEL_SOURCES
   src/native_participant.cpp
   src/channel_arenas.cpp
   src/process_participant.cpp
+  src/process_spawn.cpp
   src/provenance.cpp
   src/run_signal.cpp
   src/mcap_recording.cpp

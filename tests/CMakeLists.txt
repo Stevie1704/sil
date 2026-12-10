@@ -88,6 +88,20 @@ target_include_directories(sil_mapped_region_test PRIVATE ${PROJECT_SOURCE_DIR}/
 add_test(NAME sil_mapped_region COMMAND sil_mapped_region_test
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+# The Process spawn seam (#430): what a child gets from the runner (default
+# SIGPIPE, only stdin/stdout/stderr, the prepared environment) and that a
+# failed spawn leaks no descriptor. The probe is C, because Python sets the
+# SIGPIPE disposition itself.
+add_executable(sil_spawn_probe fixtures/spawn_probe.c)
+add_executable(sil_process_spawn_test
+  process_spawn_test.cpp
+  ${PROJECT_SOURCE_DIR}/kernel/src/process_spawn.cpp
+  ${PROJECT_SOURCE_DIR}/kernel/src/inherited_descriptors.cpp)
+target_include_directories(sil_process_spawn_test PRIVATE ${PROJECT_SOURCE_DIR}/kernel/src)
+add_test(NAME sil_process_spawn
+  COMMAND sil_process_spawn_test $<TARGET_FILE:sil_spawn_probe>
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 # Provenance digests are reused within one preparation (#326). The test counts
 # digest operations per canonical input and checks digests against references
 # computed outside the kernel, so it links only the preparation sources.

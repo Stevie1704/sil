@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT
+from sil.fmi.description import library_suffix
 from test_replay_bounded import ticks_at, write_recording
 from toys import add_slow_subscriber, toy_manifest
 
@@ -282,3 +284,59 @@ def test_successful_run_writes_no_report_and_removes_a_stale_one(
     assert proc.returncode == 0, proc.stderr
     assert report_path == stale
     assert not report_path.exists()
+
+
+def test_pipe_failure_is_a_spawn_failure_with_the_errno_text(
+    sil_run, tmp_path
+):
+    # #430: a descriptor limit that the runner reaches at the participant's
+    # pipes. The runner opens a different number of descriptors before the
+    # spawn on each platform, so the test raises the limit until the first
+    # Run gets that far.
+    path = failing_manifest(tmp_path, "exit")
+
+    def limit_descriptors(limit):
+        return lambda: resource.setrlimit(
+            resource.RLIMIT_NOFILE,
+            (limit, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+
+    for limit in range(4, 128):
+        report_path = Path(str(tmp_path / "out.mcap") + ".failure.json")
+        report_path.unlink(missing_ok=True)
+        proc = subprocess.run(
+            [str(sil_run), str(path), "-o", str(tmp_path / "out.mcap")],
+            capture_output=True, text=True, cwd=tmp_path,
+            preexec_fn=limit_descriptors(limit))
+        if not report_path.exists():
+            continue
+        report = json.loads(report_path.read_text())
+        if report["category"] == "spawn":
+            break
+    else:
+        pytest.fail("no descriptor limit stopped the Run at the spawn")
+
+    assert proc.returncode == 1, proc.stderr
+    assert report["participant"] == "controller"
+    assert report["message"] == (
+        "participant 'controller': pipe failed: Too many open files")
+    assert report["message"] in proc.stderr
+
+
+def test_native_library_without_init_is_a_manifest_error(
+    sil_run, build_dir, tmp_path
+):
+    # #430: the runner closes the library before it reports the error. The
+    # FMU fixture is a shared library that exports no sil_participant_init.
+    library = build_dir / f"ArrayEcho{library_suffix()}"
+    manifest = toy_manifest(duration_ns=STEP_PERIOD_NS)
+    manifest.add_native("controller", library=str(library))
+    path = manifest.write(tmp_path / "no_init.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 2, proc.stderr
+    assert (
+        "participant 'controller': library exports no sil_participant_init"
+    ) in proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "manifest"

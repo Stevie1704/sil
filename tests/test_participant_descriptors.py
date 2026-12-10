@@ -24,7 +24,7 @@ def participant(script, *args):
             *args]
 
 
-def manifest(path, report):
+def manifest(path, report, *probe_args):
     """Two Process participants. The second is a shimmed probe that reads an
     shm Channel, so the runner holds a pipe set, arenas and a clock region
     when it starts the probe. The runner starts participants in name order,
@@ -40,7 +40,7 @@ def manifest(path, report):
     )
     m.add_process(
         "b_probe",
-        command=participant("descriptor_probe.py", str(report)),
+        command=participant("descriptor_probe.py", str(report), *probe_args),
         step_period_ns=10_000_000,
         subscribes=[SubscriberRoute("payload", capacity=COMPAT_ROUTE_CAPACITY)],
         shim=True,
@@ -103,3 +103,25 @@ def test_a_descriptor_the_runner_inherits_does_not_reach_a_participant(
         os.close(inherited)
     assert proc.returncode == 0, proc.stderr
     assert json.loads(report.read_text()) == {}
+
+
+def close_stdio():
+    for fd in (0, 1, 2):
+        os.close(fd)
+
+
+def test_a_runner_without_stdio_gives_the_participant_working_stdio(
+        sil_run, tmp_path):
+    # #430: with 0, 1 and 2 closed, the runner's pipes can take those
+    # numbers. The participant must still get its pipes as stdin, stdout and
+    # stderr, and nothing else.
+    report = tmp_path / "descriptors.json"
+    stdio = tmp_path / "stdio.json"
+    proc = subprocess.run(
+        [str(sil_run), str(manifest(tmp_path / "m.json", report, str(stdio))),
+         "-o", str(tmp_path / "run.mcap")],
+        cwd=tmp_path, preexec_fn=close_stdio)
+    assert proc.returncode == 0
+    assert json.loads(report.read_text()) == {}
+    assert json.loads(stdio.read_text()) == {
+        "0": "fifo", "1": "fifo", "2": "fifo"}

@@ -152,13 +152,15 @@ class ProcessParticipant {
   // the child's own clock reads return stepped virtual time. Left empty for
   // unshimmed participants; the region unlinks its file when released.
   MappedRegion clock_region_;
-  std::string shim_lib_;  // resolved in the parent so the child only setenv()s
+  std::string shim_lib_;
   uint64_t epoch_ns_ = 0;
   SleepPolicy sleep_policy_ = SleepPolicy::Immediate;  // issue #52
   ThreadPolicy thread_policy_ = ThreadPolicy::Allow;   // issue #262
 
   void setup_clock_region();
-  void inject_shim_env() const;  // runs in the forked child before exec
+  // The child's environment entries that name the region and preload the
+  // shim, built in the parent before fork.
+  std::vector<std::string> shim_environment() const;
   void write_clock_region(uint64_t now_ns);
 
   // Channel Arenas (issue #35). Created before fork so the child reaches the

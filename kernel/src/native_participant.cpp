@@ -195,9 +195,13 @@ NativeParticipant::NativeParticipant(Engine &engine, const std::string &name,
                         "': cannot load library: " + dlerror());
   auto init = reinterpret_cast<sil_participant_init_fn>(
       dlsym(handle_, "sil_participant_init"));
-  if (!init)
+  if (!init) {
+    // A throwing constructor skips the destructor, so close the library here.
+    dlclose(handle_);
+    handle_ = nullptr;
     throw ManifestError("manifest error: participant '" + name +
                         "': library exports no sil_participant_init");
+  }
 
   sil_api_v1 api;
   api.abi_version = SIL_ABI_VERSION;

@@ -32,6 +32,20 @@ clock region by its path. Compatibility: this document never offered a
 descriptor that the runner inherits, so a conforming participant does not
 use one.
 
+The child gets these three descriptors also when the runner itself starts
+with stdin, stdout or stderr closed. The child starts with the default
+`SIGPIPE` disposition, although the runner ignores `SIGPIPE`; the runner
+leaves the other signal dispositions as they are. Compatibility: the protocol
+lines do not change. A child used to start with `SIGPIPE` ignored, so a write
+to a closed pipe gave `EPIPE`; now the default disposition ends the child
+instead. In a Run that passes, the runner keeps reading the child's stdout
+and stderr until it reaps the child, so a conforming participant cannot get
+`SIGPIPE` from the runner's pipes. After a Run failure, the runner can close
+them first, and a child that still writes can end by `SIGPIPE`; the Run has
+failed already. A participant that writes to another pipe, for example into
+`head`, now ends as its author expects. Python participants do not change:
+Python ignores `SIGPIPE` itself.
+
 Changing directory must not strand commands written for the earlier launch
 contract. Before the fork, the kernel resolves each command word that names a
 path against the Manifest directory. A word names a path when it contains a
