@@ -422,7 +422,7 @@ static bool u64_member(const json *object, const char *key, uint64_t *value) {
   return true;
 }
 
-static size_t count(const json *node) {
+static size_t child_count(const json *node) {
   size_t n = 0;
   for (json *item = node->child; item != NULL; item = item->next) ++n;
   return n;
@@ -552,6 +552,14 @@ static outcome send_line(sil_step_client *client, const char *line,
   return CONTINUE;
 }
 
+/* Drop a reason that a callback gave but did not report with a non-zero
+ * return, so that it cannot name a later failure. */
+static void forget_failure(sil_step_client *client) {
+  free(client->reason);
+  client->reason = NULL;
+  client->failure = SIL_STEP_FAIL_RUN;
+}
+
 /* Answer `fail` with the reason of the last sil_step_fail, or `fallback`. */
 static outcome send_fail(sil_step_client *client, bool run_class,
                          const char *fallback) {
@@ -565,9 +573,79 @@ static outcome send_fail(sil_step_client *client, bool run_class,
   outcome result = !failed ? send_line(client, line.data, line.len)
                            : protocol_error("out of memory");
   free(line.data);
-  free(client->reason);
-  client->reason = NULL;
+  forget_failure(client);
   return result;
+}
+
+/* Check the Channels of the init line into `declared` and map their Arenas
+ * into `client->arenas`. After the first mapping that fails, `reason` has
+ * the diagnostic and the other Arenas stay unmapped. */
+static outcome map_channels(sil_step_client *client, const json *channels,
+                            sil_step_channel *declared, char *reason,
+                            size_t reason_size) {
+  size_t i = 0;
+  for (json *item = channels->child; item != NULL; item = item->next, ++i) {
+    const char *schema = NULL, *direction = NULL, *transport = NULL;
+    if (item->kind == JSON_OBJECT) {
+      schema = string_member(item, "schema");
+      direction = string_member(item, "direction");
+      transport = string_member(item, "transport");
+    }
+    if (schema == NULL || direction == NULL ||
+        (strcmp(direction, "in") != 0 && strcmp(direction, "out") != 0))
+      return protocol_error("init channel '%s' needs a schema and a direction",
+                            item->key);
+    bool input = strcmp(direction, "in") == 0;
+    if (transport != NULL && strcmp(transport, "shm") == 0) {
+      const char *path = string_member(item, "shm_path");
+      uint64_t capacity = 0, slots = 1;
+      if (path == NULL || !u64_member(item, "shm_capacity", &capacity) ||
+          (member(item, "shm_slots") != NULL &&
+           !u64_member(item, "shm_slots", &slots)))
+        return protocol_error("init channel '%s' uses transport shm and needs "
+                              "shm_path, shm_capacity and shm_slots",
+                              item->key);
+      arena *a = &client->arenas[client->arena_count];
+      if (reason[0] == '\0' && arena_map(a, item->key, path, capacity, slots,
+                                         reason, reason_size) == 0) {
+        a->input = input;
+        ++client->arena_count;
+      }
+    }
+    declared[i] = (sil_step_channel){item->key, schema,
+                                     input ? SIL_STEP_IN : SIL_STEP_OUT};
+  }
+  return CONTINUE;
+}
+
+/* Answer the init line with `fail` (then the loop ends) or `ready`. */
+static outcome answer_init(sil_step_client *client, const char *name,
+                           const sil_step_channel *declared,
+                           size_t channel_count, bool has_protocol,
+                           const char *mapping_failure,
+                           const sil_step_callbacks *callbacks) {
+  if (mapping_failure[0] != '\0') {
+    /* The kernel made the Arena file before the child started, so a mapping
+     * that fails is a Run failure, not a Manifest error. */
+    outcome result = send_fail(client, true, mapping_failure);
+    return result == CONTINUE ? DONE : result;
+  }
+  if (callbacks->on_init != NULL &&
+      callbacks->on_init(client, name, declared, channel_count,
+                         callbacks->user) != 0) {
+    outcome result = send_fail(client, client->failure == SIL_STEP_FAIL_RUN,
+                               "on_init failed");
+    return result == CONTINUE ? DONE : result;
+  }
+  /* Like the Python endpoint: name the protocol only if the init did. */
+  char ready[64];
+  int len = has_protocol
+                ? snprintf(ready, sizeof ready,
+                           "{\"op\":\"ready\",\"protocol\":%u}\n",
+                           (unsigned)client->protocol)
+                : snprintf(ready, sizeof ready, "{\"op\":\"ready\"}\n");
+  client->initialized = true;
+  return send_line(client, ready, (size_t)len);
 }
 
 static outcome handle_init(sil_step_client *client, const json *request,
@@ -578,83 +656,26 @@ static outcome handle_init(sil_step_client *client, const json *request,
   if (name == NULL || channels == NULL || channels->kind != JSON_OBJECT)
     return protocol_error("init needs a string name and a channels object");
 
-  size_t channel_count = count(channels);
+  size_t channel_count = child_count(channels);
   sil_step_channel *declared =
       calloc(channel_count ? channel_count : 1, sizeof *declared);
-  if (declared == NULL) return protocol_error("out of memory");
   client->arenas = calloc(channel_count ? channel_count : 1,
                           sizeof *client->arenas);
-  if (client->arenas == NULL) {
+  if (declared == NULL || client->arenas == NULL) {
     free(declared);
     return protocol_error("out of memory");
   }
-  size_t i = 0;
-  char reason[512] = "";
-  for (json *item = channels->child; item != NULL; item = item->next, ++i) {
-    const char *schema = NULL, *direction = NULL, *transport = NULL;
-    if (item->kind == JSON_OBJECT) {
-      schema = string_member(item, "schema");
-      direction = string_member(item, "direction");
-      transport = string_member(item, "transport");
-    }
-    if (schema == NULL || direction == NULL ||
-        (strcmp(direction, "in") != 0 && strcmp(direction, "out") != 0)) {
-      free(declared);
-      return protocol_error("init channel '%s' needs a schema and a direction",
-                            item->key);
-    }
-    if (transport != NULL && strcmp(transport, "shm") == 0) {
-      const char *path = string_member(item, "shm_path");
-      uint64_t capacity = 0, slots = 1;
-      if (path == NULL || !u64_member(item, "shm_capacity", &capacity) ||
-          (member(item, "shm_slots") != NULL &&
-           !u64_member(item, "shm_slots", &slots))) {
-        free(declared);
-        return protocol_error("init channel '%s' uses transport shm and needs "
-                              "shm_path, shm_capacity and shm_slots",
-                              item->key);
-      }
-      arena *a = &client->arenas[client->arena_count];
-      if (reason[0] == '\0' &&
-          arena_map(a, item->key, path, capacity, slots, reason,
-                    sizeof reason) == 0) {
-        a->input = strcmp(direction, "in") == 0;
-        ++client->arena_count;
-      }
-    }
-    declared[i] = (sil_step_channel){
-        item->key, schema,
-        strcmp(direction, "in") == 0 ? SIL_STEP_IN : SIL_STEP_OUT};
-  }
-  uint64_t offered = 0;
-  bool has_protocol = u64_member(request, "protocol", &offered);
-  client->protocol = has_protocol && offered >= STEP_PROTOCOL_INDEXED_SLOTS
-                         ? STEP_PROTOCOL_INDEXED_SLOTS
-                         : 1;
-
-  outcome result;
-  if (reason[0] != '\0') {
-    /* The kernel made the Arena file before the child started, so a mapping
-     * that fails is a Run failure, not a Manifest error. */
-    sil_step_fail(client, SIL_STEP_FAIL_RUN, reason);
-    result = send_fail(client, true, reason);
-    result = result == CONTINUE ? DONE : result;
-  } else if (callbacks->on_init != NULL &&
-             callbacks->on_init(client, name, declared, channel_count,
-                                callbacks->user) != 0) {
-    result = send_fail(client, client->failure == SIL_STEP_FAIL_RUN,
-                       "on_init failed");
-    result = result == CONTINUE ? DONE : result;
-  } else {
-    /* Like the Python endpoint: name the protocol only if the init did. */
-    char ready[64];
-    int len = has_protocol
-                  ? snprintf(ready, sizeof ready,
-                             "{\"op\":\"ready\",\"protocol\":%u}\n",
-                             (unsigned)client->protocol)
-                  : snprintf(ready, sizeof ready, "{\"op\":\"ready\"}\n");
-    result = send_line(client, ready, (size_t)len);
-    client->initialized = true;
+  char mapping_failure[512] = "";
+  outcome result = map_channels(client, channels, declared, mapping_failure,
+                                sizeof mapping_failure);
+  if (result == CONTINUE) {
+    uint64_t offered = 0;
+    bool has_protocol = u64_member(request, "protocol", &offered);
+    client->protocol = has_protocol && offered >= STEP_PROTOCOL_INDEXED_SLOTS
+                           ? STEP_PROTOCOL_INDEXED_SLOTS
+                           : 1;
+    result = answer_init(client, name, declared, channel_count, has_protocol,
+                         mapping_failure, callbacks);
   }
   free(declared);
   return result;
@@ -689,9 +710,9 @@ static int read_arena_input(sil_step_client *client, const arena *a,
   return -1;
 }
 
-/* Check and decode the `in` array into `inputs` (count(in) entries). Each
- * Message has its own representation: `shm_seq` (with `shm_slot`; absent
- * means 0) or inline `data`. An Arena slot that does not hold its Message
+/* Check and decode the `in` array into `inputs` (child_count(in) entries).
+ * Each Message has its own representation: `shm_seq` (with `shm_slot`;
+ * absent means 0) or inline `data`. An Arena slot that does not hold its Message
  * gives STEP_FAILED, with the reason in `client`. */
 static outcome decode_inputs(sil_step_client *client, const json *in,
                              sil_step_input *inputs) {
@@ -735,7 +756,7 @@ static outcome handle_step(sil_step_client *client, const json *request,
       in == NULL || in->kind != JSON_ARRAY)
     return protocol_error("step needs unsigned integers t and dt and an in "
                           "array");
-  size_t input_count = count(in);
+  size_t input_count = child_count(in);
   sil_step_input *inputs =
       calloc(input_count ? input_count : 1, sizeof *inputs);
   if (inputs == NULL) return protocol_error("out of memory");
@@ -751,7 +772,7 @@ static outcome handle_step(sil_step_client *client, const json *request,
   client->outputs.len = 0;
   client->output_count = 0;
   client->in_step = true;
-  sil_step_fail(client, SIL_STEP_FAIL_RUN, NULL);
+  forget_failure(client);
   int status = callbacks->on_step == NULL
                    ? 0
                    : callbacks->on_step(client, t, dt, inputs, input_count,
