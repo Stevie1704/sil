@@ -41,13 +41,13 @@ def test_every_workflow_job_has_a_time_limit(path: Path):
     assert jobs_without_timeout(workflow) == []
 
 
-def floating_runner_labels(workflow: str) -> dict[str, str]:
-    """Jobs whose `runs-on` is missing or names a moving `-latest` image."""
+def floating_runner_labels(workflow: str) -> dict[str, str | None]:
+    """Jobs whose `runs-on` is missing (None) or names a moving `-latest` image."""
     found = {}
     for name, job in jobs(workflow).items():
         match = re.search(r"^    runs-on: (.+)$", job, flags=re.MULTILINE)
-        label = match.group(1) if match else "<none>"
-        if label == "<none>" or label.endswith("-latest"):
+        label = match.group(1) if match else None
+        if label is None or label.endswith("-latest"):
             found[name] = label
     return found
 
@@ -161,13 +161,13 @@ def test_every_action_is_pinned_by_commit_sha(path: Path):
     assert unpinned_uses(path.read_text()) == []
 
 
-def uv_versions(workflow: str) -> list[str]:
-    """The `version:` of each setup-uv step, or "<none>"."""
+def uv_versions(workflow: str) -> list[str | None]:
+    """The `version:` of each setup-uv step, or None."""
     steps = re.findall(r"uses: astral-sh/setup-uv@.*\n((?:[ ]+(?!- )\S.*\n)*)", workflow)
     versions = []
     for step in steps:
         match = re.search(r'^[ ]+version: "(\d+\.\d+\.\d+)"$', step, flags=re.MULTILINE)
-        versions.append(match.group(1) if match else "<none>")
+        versions.append(match.group(1) if match else None)
     return versions
 
 
@@ -178,14 +178,14 @@ def test_a_setup_uv_step_without_a_version_is_found():
         "        with:\n"
         '          version: "0.13.14"\n'
     )
-    assert uv_versions(fixture) == ["<none>", "0.13.14"]
+    assert uv_versions(fixture) == [None, "0.13.14"]
 
 
 def test_every_workflow_installs_one_pinned_uv_version():
     # A new uv release must not change dependency resolution in every PR at once.
     versions = {path.name: set(uv_versions(path.read_text())) for path in WORKFLOWS}
     found = set().union(*versions.values())
-    assert "<none>" not in found, versions
+    assert None not in found, versions
     assert len(found) == 1, versions
 
 
