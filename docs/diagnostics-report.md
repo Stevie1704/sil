@@ -6,7 +6,7 @@ Two versioned JSON documents carry Run measurements:
 
 - `{"sil_run_diagnostics": 1, ...}`: one Run, written by `sil-run-diagnostics`.
   `sil run --diagnostics` starts it and prints a summary
-  ([docs/running.md](running.md#measure-a-run)).
+  ([docs/measuring.md](measuring.md#measure-a-run)).
 - `{"sil_benchmark_report": 1, ...}`: repeated Runs, written by
   `sil benchmark` (#303), with every Run report embedded.
 
@@ -18,7 +18,7 @@ validator checks the JSON type of every member below that a consumer reads
 (`sil.diagnostics_shape`), so a report it accepts is one the summaries and the
 HTML report can present. A reader must reject an unknown version. `sil diagnostics render` presents either
 document as a standalone HTML page
-([docs/running.md](running.md#html-reports)).
+([docs/measuring.md](measuring.md#html-reports)).
 
 ## Conventions
 

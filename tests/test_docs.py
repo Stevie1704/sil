@@ -43,6 +43,17 @@ def test_docs_lists_each_topic_with_its_summary(installed_python: Path, tmp_path
                for line in lines[1:] if line.strip())
 
 
+def test_docs_lists_the_task_pages_split_from_running(
+    installed_python: Path, tmp_path: Path,
+):
+    proc = _sil_docs(installed_python, cwd=tmp_path)
+
+    assert proc.returncode == 0, proc.stderr
+    listed = {line.split()[0] for line in proc.stdout.splitlines()[1:] if line.strip()}
+    assert {"running", "provenance", "failure-report", "process-participants",
+            "channels", "measuring", "profiling"} <= listed
+
+
 def test_docs_topic_prints_that_doc_as_markdown(installed_python: Path, tmp_path: Path):
     proc = _sil_docs(installed_python, "step-protocol", cwd=tmp_path)
 

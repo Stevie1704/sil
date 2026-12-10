@@ -277,7 +277,7 @@ NAME` removes the Response deadline of one named Process participant, for
 participants that complete, so the minimal option is built in the same change.
 Its implementation ticket is
 [#381](https://github.com/Stevie1704/sil/issues/381). Use and limits are in
-[docs/running.md](../../docs/running.md). `sil-run` has no new hook (ADR 0004).
+[docs/failure-report.md](../../docs/failure-report.md). `sil-run` has no new hook (ADR 0004).
 The Manifest, its hash, the Native ABI, the Step protocol, the Recording and
 Virtual time do not change. The report names the participant in
 `configuration.held_deadline_participant`; the wall times of that Run are not

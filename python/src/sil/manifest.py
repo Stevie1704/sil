@@ -250,7 +250,7 @@ class Manifest:
 
         `record` sets what the Recording stores for each Message: "full"
         (default) the payload, "digest" its SHA-256, "off" nothing. See
-        docs/running.md#record-modes."""
+        docs/channels.md#record-modes."""
         name = _string(name, "channel name")
         schema = _string(schema, f"channel {name!r} schema")
         if name in self._channels:

@@ -60,7 +60,7 @@ Do the steps in this order. Each step names the topic to read.
    activate the environment that has `sil` installed before the Run, or the
    Run fails with `No module named 'sil'`. To select between a bare name and
    an absolute path, read the Process participant command section of `sil
-   docs running`. For a Channel with large payloads, such as camera frames,
+   docs process-participants`. For a Channel with large payloads, such as camera frames,
    set its record mode: read "Choose what the Recording stores" below.
 3. **Validate.** `sil manifest validate manifest.json --json` checks the
    Manifest without a Run. `sil-run` stops at the first error, but this
@@ -71,7 +71,8 @@ Do the steps in this order. Each step names the topic to read.
    and `sil check` uses it too. The wheel does not contain `sil-run`: it must
    be on `PATH` from a native installation, or you run in the container image
    (read `sil docs container`). Read `sil docs running` for the exit codes,
-   the guards and the Clock shim.
+   `sil docs failure-report` for the guards and `sil docs
+   process-participants` for the Clock shim.
 5. **Check.** `sil recording channels out.mcap` lists the Channels of the
    Recording, and `sil recording show out.mcap --channel NAME --from T --to T`
    prints what a Channel carried in a virtual-time interval, decoded with its
@@ -132,7 +133,7 @@ you declared.
 If `sil check` reports a violation on a `digest` Channel, the Recordings do not
 hold the payloads that differ. Set that Channel to `full` and run `sil check
 --keep DIR` again to read them. The full contract, the MCAP layout and what
-each tool does with each mode, with exit codes: `sil docs running`, section
+each tool does with each mode, with exit codes: `sil docs channels`, section
 "Record modes".
 
 ## Investigate a failed Run
@@ -234,8 +235,7 @@ experiment when the question needs it.
 
 Use these steps when the user asks how fast a Run is, which Participant is
 slow, or how much CPU time or memory a Participant uses. Read
-`sil docs running`, the sections from "Measure a Run" to "What the
-measurements mean", and the contract in `sil docs diagnostics-report`.
+`sil docs measuring` and the contract in `sil docs diagnostics-report`.
 
 1. **Select the command.** For one Run, use `sil run MANIFEST -o run.mcap
    --diagnostics`. It writes `run.mcap.diagnostics.json`. To compare values or
@@ -275,8 +275,7 @@ measurements mean", and the contract in `sil docs diagnostics-report`.
 
 Use these steps when the user asks which function or allocation site inside
 a Participant is expensive, after "Measure a Run" named the Task or Step.
-Read `sil docs running`, section "Profile a Run", and the contract in
-`sil docs profile-report`.
+Read `sil docs profiling` and the contract in `sil docs profile-report`.
 
 1. **Check the host.** Linux glibc with perf (CPU, x86-64 only) or Heaptrack
    (heap, x86-64 or arm64) installed. If `sil profile` stops in preflight (exit `1`), report
@@ -377,9 +376,9 @@ Use exit codes, not message text. Message text can change in any release.
 | `sil recording csv --receipt`, `sil recording window --receipt` | a JSON receipt |
 | `sil fmi couple --receipt`, `sil fmi replay --receipt`, `sil fmi substitute --receipt` | a JSON receipt |
 | `sil run` | the Recording and its `<recording>.provenance.json` side-car |
-| `sil run`, on a failed Run | the `<recording>.failure.json` report: which Participant failed, how, at which Step and virtual time, and its stderr tail (`sil docs running`) |
-| `sil run --diagnostics` | the `sil_run_diagnostics` report, `<recording>.diagnostics.json` by default, and a summary on stdout (`sil docs running`, `sil docs diagnostics-report`) |
-| `sil benchmark --out DIR` | `DIR/summary.json`, a `sil_benchmark_report` with every Run report embedded, a directory of evidence per Run, and a summary on stdout (`sil docs running`, `sil docs diagnostics-report`) |
+| `sil run`, on a failed Run | the `<recording>.failure.json` report: which Participant failed, how, at which Step and virtual time, and its stderr tail (`sil docs failure-report`) |
+| `sil run --diagnostics` | the `sil_run_diagnostics` report, `<recording>.diagnostics.json` by default, and a summary on stdout (`sil docs measuring`, `sil docs diagnostics-report`) |
+| `sil benchmark --out DIR` | `DIR/summary.json`, a `sil_benchmark_report` with every Run report embedded, a directory of evidence per Run, and a summary on stdout (`sil docs measuring`, `sil docs diagnostics-report`) |
 | `sil profile --out DIR` | `DIR/profile.json`, a `sil_profile_report`, with the raw capture and the normalized files it names, and a summary on stdout (`sil docs profile-report`) |
 | `sil profile diff BASE/profile.json NEW/profile.json` | A terminal comparison, optionally standalone HTML with `--html`; shares, denominators, identities and warnings (`sil docs profile-report`). Message text is not a machine-readable contract. |
 | every command | the exit code: `sil docs running` lists those of a Run |

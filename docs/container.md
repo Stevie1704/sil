@@ -80,7 +80,7 @@ depend on a passwd entry or a writable home directory.
 ## Profile in a container
 
 The runtime image has no profiler. To use `sil profile`
-([docs/running.md](running.md#profile-a-run)), derive an image that adds
+([docs/profiling.md](profiling.md#profile-a-run)), derive an image that adds
 perf and Heaptrack from the same Debian release as the image, pinned to one
 snapshot. perf gets `CAP_PERFMON` as a file capability, so the non-root
 image user can sample its own Run:

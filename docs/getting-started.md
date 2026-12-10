@@ -155,7 +155,7 @@ The Manifest starts each Participant with `python3`, and `sil-run` finds
 before you start the Run. If you do not, the Run fails with `No module named
 'sil'`. The command does not use an absolute path, so the source Manifest and
 the wheel Manifest have the same hash.
-[Process participant command](running.md#process-participant-command) gives
+[Process participant command](process-participants.md#process-participant-command) gives
 the rule for Manifests that you write.
 
 It ships in two variants. The second declares one Interceptor — five Steps of

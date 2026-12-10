@@ -78,6 +78,12 @@ nav:
       - Shared-library participants: docs/library.md
       - Native ADAS reference application: docs/adas-reference.md
       - Running simulations: docs/running.md
+      - Provenance side-car: docs/provenance.md
+      - Failure report: docs/failure-report.md
+      - Process participants: docs/process-participants.md
+      - Channels: docs/channels.md
+      - Measuring Runs: docs/measuring.md
+      - Profile a Run: docs/profiling.md
       - Replay: docs/replay.md
       - Bounded Recording queries: docs/recording-queries.md
       - Visualization: docs/visualization.md

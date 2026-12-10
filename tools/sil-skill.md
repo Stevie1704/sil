@@ -27,7 +27,7 @@ which further measurement, if any, would answer the user's question.
    `"digest"` or `"off"`): `sil docs agent-guide`, section "Choose what the
    Recording stores".
 3. **Run** it into a Recording: `sil docs running`, `sil docs container`.
-   A failed Run writes `<recording>.failure.json`: `sil docs running`.
+   A failed Run writes `<recording>.failure.json`: `sil docs failure-report`.
 4. **Check** the Recording: `sil docs comparison`, `sil docs regression-bundles`.
 5. **Investigate** a failed Run or matrix case: `sil docs agent-guide`, the
    section "Investigate a failed Run".

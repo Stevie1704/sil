@@ -102,8 +102,24 @@ PACKAGED_DOCS = {
     "examples": ("docs/examples.md",
                  "copy installed adapters, bindings and preparation examples"),
     "running": ("docs/running.md",
-                "configure Run guards, the Clock shim, and Channel Transport; "
-                "measure and benchmark Runs"),
+                "the Run contract and exit codes, Manifest validation, "
+                "Participant scaffolds, Recording reading"),
+    "provenance": ("docs/provenance.md",
+                   "the provenance side-car of a Run and the managed-platform "
+                   "example"),
+    "failure-report": ("docs/failure-report.md",
+                       "the failure report of a failed Run"),
+    "process-participants": ("docs/process-participants.md",
+                             "Process participant command and descendants, "
+                             "the Clock shim"),
+    "channels": ("docs/channels.md",
+                 "shared-memory Channel Transport, record modes, bounded "
+                 "subscriber routes"),
+    "measuring": ("docs/measuring.md",
+                  "measure and benchmark Runs, HTML reports, what the "
+                  "measurements mean"),
+    "profiling": ("docs/profiling.md",
+                  "sil profile: profile a Run, source scopes, profiling tools"),
     "diagnostics-report": ("docs/diagnostics-report.md",
                            "the Run diagnostics and benchmark report contracts"),
     "profile-report": ("docs/profile-report.md",

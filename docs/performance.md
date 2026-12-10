@@ -42,7 +42,7 @@ time and peak resident memory for the runner and each Process participant
 ([report contract](diagnostics-report.md)). Start it through
 `sil-diagnostics-launcher` from a large supervisor process. The determinism suite asserts that
 it writes the same Recording and exit code as `sil-run`. Its timings include
-the collector's own cost. [docs/running.md](running.md#what-the-measurements-mean)
+the collector's own cost. [docs/measuring.md](measuring.md#what-the-measurements-mean)
 says what each value includes and what v1 does not measure.
 
 [bench/diagnostics-overhead.md](bench/diagnostics-overhead.md) keeps one
@@ -82,7 +82,7 @@ them.
 Recording digest cost goes since it is calculated while the Run writes.
 
 [docs/bench/record-mode-digest.md](bench/record-mode-digest.md) measures a
-camera frame with [record mode](running.md#record-modes) `digest` against
+camera frame with [record mode](channels.md#record-modes) `digest` against
 `full` and against no Recording. The `make bench` rows ending in
 `-recon-digest` repeat it.
 

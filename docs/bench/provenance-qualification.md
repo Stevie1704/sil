@@ -342,4 +342,4 @@ P = passing evidence. L = passing evidence with the named limitation. N = not me
 | Render and diff; tampering in both modes; no duplicate finalization hash; handoff or fallback digests | L: L5 | As mapped above |
 | Profile before and after results | P | Profile tables |
 | Parent tracker updated with evidence links | **N** | By instruction, this work does not edit issues. The owner links this report. |
-| Managed-platform example (scope) | P | `examples/managed-platform/`, `tests/test_managed_platform_example.py`, [docs](../running.md#managed-platform-example) |
+| Managed-platform example (scope) | P | `examples/managed-platform/`, `tests/test_managed_platform_example.py`, [docs](../provenance.md#managed-platform-example) |
