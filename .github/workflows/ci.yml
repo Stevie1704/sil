@@ -330,11 +330,15 @@ jobs:
           uv pip install -p .venv/bin/python \
             --constraint python/requirements-dev.lock -e "python/[dev]"
 
+      # -z nodelete keeps each Participant library mapped after dlclose, so
+      # LeakSanitizer names its frames and needs no kernel-frame suppression.
       - name: Build the sanitized kernel
         run: |
           cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
-            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer" \
+            -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,nodelete \
+            -DCMAKE_MODULE_LINKER_FLAGS=-Wl,-z,nodelete
           cmake --build build-sanitize -j "$(getconf _NPROCESSORS_ONLN)"
 
       - name: Run C++ unit tests

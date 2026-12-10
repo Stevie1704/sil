@@ -50,3 +50,15 @@ def test_sanitizer_job_runs_ctest_and_pytest_on_an_asan_ubsan_build():
             ":print_suppressions=0") in job
     assert "tests/test_determinism.py" in job
     assert "tests/test_source_scope_capture.py" in job
+
+
+def test_lsan_suppressions_do_not_cover_kernel_allocations():
+    # Participant libraries stay mapped until the leak check (-z nodelete),
+    # so their frames have names, and no kernel frame needs a suppression.
+    job = workflow_jobs("ci.yml")["sanitize"]
+    for kind in ("SHARED", "MODULE"):
+        assert f"-DCMAKE_{kind}_LINKER_FLAGS=-Wl,-z,nodelete" in job, kind
+    suppressions = (ROOT / "tests" / "lsan_suppressions.txt").read_text()
+    rules = [line for line in suppressions.splitlines()
+             if line and not line.startswith("#")]
+    assert rules == ["leak:sil_participant_init"]

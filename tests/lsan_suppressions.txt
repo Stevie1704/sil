@@ -3,9 +3,8 @@
 # The Native ABI has no teardown call: a Participant's state lives until the
 # process exits (include/sil/participant.h). The test participants allocate
 # it in sil_participant_init and never free it, by that contract.
+#
+# The sanitize job links each library with -z nodelete, so the library is
+# still mapped at the leak check and this frame has its name. Do not add a
+# kernel frame here: it would also hide the kernel's own leaks.
 leak:sil_participant_init
-# When the runner has unloaded the library before the leak check, the
-# frames of sil_participant_init are "<unknown module>", and the first named
-# frame is the constructor that calls it. This also hides a leak of the
-# kernel's own allocations made directly in that constructor.
-leak:sil::NativeParticipant::NativeParticipant
