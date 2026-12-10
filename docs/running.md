@@ -961,11 +961,17 @@ time.
 Opt a process participant in per participant via the manifest `shim` flag, and
 set the run's realtime `epoch_ns` (calendar time, ns since 1970) that
 realtime-class reads are offset from. `epoch_ns + duration_ns` must not exceed
-2^64 − 1; otherwise the realtime clock would wrap to 1970 inside the run.
-`sil-run` and `sil manifest validate` reject such a Manifest as a Manifest
-error (exit 2) that names both keys. Compatibility (#434): this check
-rejects only Manifests whose realtime clock already ran backwards. Every
-other Manifest, with or without `epoch_ns`, is unchanged, and so is its hash:
+2^64 − 1, so that the end instant of the Run fits in the 64-bit realtime
+clock. `sil-run` and `sil manifest validate` reject a Manifest whose end
+instant does not fit as a Manifest error (exit 2) that names both keys.
+Compatibility (#434): each Step time is less than `duration_ns`, so the clock
+wraps to 1970 only when `epoch_ns` plus the time of a Step is 2^64 or more.
+Thus the check also rejects some Manifests that ran without a wrap before:
+those where `epoch_ns + duration_ns` is 2^64 or more, but `epoch_ns` plus the
+time of the last Step is less than 2^64. For example, at the first rejected
+value, `epoch_ns + duration_ns` = 2^64, every Step time still fits. Every
+Manifest whose end instant fits, with or without `epoch_ns`, is unchanged, and
+so is its hash:
 
 ```python
 m = Manifest(duration_ns=30_000_000, epoch_ns=1_700_000_000_000_000_000)
