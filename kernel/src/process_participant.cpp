@@ -1140,7 +1140,10 @@ std::string ProcessParticipant::step_context() const {
 int ProcessParticipant::terminate_child() {
   if (!alive_) return 0;
   ChildProcessGroup group = send_shutdown();
-  return reap_child(group, /*grace=*/true);
+  close_stdout();
+  const int wait_status = group.terminate();
+  release_child(group);
+  return wait_status;
 }
 
 ChildProcessGroup ProcessParticipant::send_shutdown() {
@@ -1194,20 +1197,17 @@ void ProcessParticipant::discard_stdout() {
     const ssize_t n = read(child_stdout_, buf, sizeof buf);
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
-    if (n <= 0) {
-      close(child_stdout_);
-      child_stdout_ = -1;
-      return;
-    }
+    if (n <= 0) close_stdout();  // EOF or error: the loop ends.
   }
 }
 
-int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
-  if (child_stdout_ >= 0) {
-    close(child_stdout_);
-    child_stdout_ = -1;
-  }
-  const int wait_status = grace ? group.terminate() : group.escalate();
+void ProcessParticipant::close_stdout() {
+  if (child_stdout_ < 0) return;
+  close(child_stdout_);
+  child_stdout_ = -1;
+}
+
+void ProcessParticipant::release_child(ChildProcessGroup &group) {
   diagnostics::process_reaped(name_, pid_, group.usage());
   // Whatever the child wrote before it exited is forwarded and kept here.
   // A descendant that escaped the group can hold the pipe open, so this read
@@ -1226,7 +1226,6 @@ int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
   arenas_.release();
   clock_region_ = MappedRegion();
   working_directory_.reset();
-  return wait_status;
 }
 
 void ProcessParticipant::shutdown() {
@@ -1236,9 +1235,11 @@ void ProcessParticipant::shutdown() {
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
   const ExitWait waited = wait_for_exit(group, deadline);
+  close_stdout();
   // The child already had its time: a late child is ended at once.
-  const int wait_status =
-      reap_child(group, /*grace=*/waited == ExitWait::Exited);
+  const int wait_status = waited == ExitWait::Exited ? group.terminate()
+                                                     : group.escalate();
+  release_child(group);
   if (waited == ExitWait::Interrupted)
     throw RunError(run_interrupt_message());
   const std::string after_step =

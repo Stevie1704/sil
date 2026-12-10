@@ -67,9 +67,12 @@ class ProcessParticipant {
   ExitWait wait_for_exit(ChildProcessGroup &group,
                          const std::optional<Clock::time_point> &deadline);
   void discard_stdout();
-  // Reaps the group, with the fixed grace when `grace` is set and with an
-  // immediate escalation otherwise, then releases the child's resources.
-  int reap_child(ChildProcessGroup &group, bool grace);
+  // Closes the runner's end of the child's stdout. Call it before the group
+  // is reaped.
+  void close_stdout();
+  // After the group is reaped: drains and closes the child's stderr and
+  // releases the child's regions and working directory.
+  void release_child(ChildProcessGroup &group);
   // The `--participant-timeout-ms` deadline from now; absent without one.
   std::optional<Clock::time_point> deadline_from_now() const;
   // `step_time` is absent for the initialization response and otherwise
