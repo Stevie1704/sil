@@ -18,8 +18,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -456,6 +458,15 @@ static int arena_map(arena *a, const char *channel, const char *path,
   size_t stride = sizeof(sil_arena) + (size_t)capacity;
   size_t size = stride * (size_t)slots;
   int fd = open(path, O_RDWR);
+  struct stat file;
+  if (fd >= 0 && fstat(fd, &file) == 0 && (uintmax_t)file.st_size < size) {
+    /* A slot past the end of the file gives SIGBUS at its first access. */
+    close(fd);
+    snprintf(reason, reason_size,
+             "the Arena of channel '%s' (%s) has %jd bytes, not %zu", channel,
+             path, (intmax_t)file.st_size, size);
+    return -1;
+  }
   void *map = fd < 0 ? MAP_FAILED
                      : mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED,
                             fd, 0);

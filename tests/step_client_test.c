@@ -383,6 +383,26 @@ static void test_arena_inputs_that_do_not_hold_their_message_fail(void) {
   }
 }
 
+/* A short Arena file would give SIGBUS at the first access to a slot past
+ * its end; the client answers `init` with a Run failure instead. */
+static void test_an_arena_file_shorter_than_its_slots_fails_init(void) {
+  struct arenas a = {0};
+  arenas_create(&a);
+  if (truncate(a.x, STRIDE) != 0) perror("truncate");
+  char lines[2048], out[1024], expected[512];
+  init_with_arenas(lines, sizeof lines, &a, 2, "");
+  snprintf(expected, sizeof expected,
+           "{\"op\":\"fail\",\"failure\":\"run\",\"reason\":\"the Arena of "
+           "channel 'x' (%s) has %d bytes, not %d\"}\n",
+           a.x, STRIDE, SLOTS * STRIDE);
+  struct seen seen = {0};
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  if (strcmp(out, expected) != 0) fprintf(stderr, "answered:\n%s", out);
+  CHECK(strcmp(out, expected) == 0);
+  CHECK(seen.channel_count == 0);
+  arenas_remove(&a);
+}
+
 static void test_init_failure_keeps_its_class_and_reason(void) {
   char out[512];
   struct seen manifest = {.fail_init = 1,
@@ -433,6 +453,7 @@ int main(void) {
   test_arena_slots_stride_by_the_padded_capacity();
   test_protocol_one_writes_no_slot_index();
   test_arena_inputs_that_do_not_hold_their_message_fail();
+  test_an_arena_file_shorter_than_its_slots_fails_init();
   test_init_failure_keeps_its_class_and_reason();
   test_init_failure_without_a_class_is_a_run_failure();
   if (failures != 0) {
