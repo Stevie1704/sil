@@ -6,6 +6,26 @@ on:
   pull_request:
 
 jobs:
+  # The lint gate needs only ruff: no kernel build, no other dev dependency.
+  # The pin must match the dev extra in python/pyproject.toml
+  # (tests/test_lint_gate.py checks it).
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      # `make lint` skips `make venv` because .venv/bin/python exists.
+      - name: Install ruff
+        run: |
+          uv venv .venv
+          uv pip install -p .venv/bin/python "ruff==0.14.1"
+
+      - name: Lint
+        run: make lint
+
   test:
     runs-on: ubuntu-latest
     steps:

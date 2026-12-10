@@ -64,6 +64,13 @@ uv venv .venv && uv pip install -p .venv/bin/python -e "python/[dev]"
 .venv/bin/python -m pytest tests/
 ```
 
+Then run the lint gate, as CI does. It checks `python/src`, `tools` and
+`tests` with the `ruff` version that the `dev` extra pins:
+
+```sh
+make lint
+```
+
 A behavior change needs a test at the run boundary. The determinism gate in
 continuous integration records each Manifest that it lists two times and
 compares the two Recordings bit for bit. The docstring of

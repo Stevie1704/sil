@@ -51,6 +51,10 @@ test: venv build ## Run the full pytest suite (incl. determinism exit criterion)
 	ctest --test-dir $(BUILD_DIR) --output-on-failure
 	SIL_SKIP_BUILD=1 $(PYTHON) -m pytest tests/ -v -rs
 
+.PHONY: lint
+lint: venv ## Check the Python sources, tools and tests with ruff
+	$(PYTHON) -m ruff check python/src tools tests
+
 .PHONY: test-fast
 test-fast: venv ## Run tests, letting pytest build the kernel on demand
 	$(PYTHON) -m pytest tests/
