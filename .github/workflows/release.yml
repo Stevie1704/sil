@@ -7,7 +7,8 @@ on:
     # it does not run the Docker builds. CMake configures tests/ and examples/
     # (it fails on a missing source file), and stamp-python packages the
     # PACKAGED_DOCS user docs and the examples into the wheel. Keep this list
-    # in step with the Dockerfile COPY lines and tools/release.py.
+    # in step with the Dockerfile COPY lines, cmake/install.cmake and
+    # tools/release.py.
     paths:
       - 'Dockerfile'
       - '.dockerignore'
@@ -51,6 +52,7 @@ on:
       - 'docs/releases/**'
       - 'tools/release*.py'
       - 'tools/install.sh'
+      - 'tools/silschema.py'
       - 'tools/sil-skill.md'
       - '.github/workflows/release.yml'
   push:

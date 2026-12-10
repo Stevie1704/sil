@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import sys
@@ -325,3 +326,31 @@ def test_a_tag_publishes_only_a_commit_on_main_with_green_ci():
     assert "deadline=$((SECONDS + " in gate
     assert "actions: read" in verify
     assert "checks: read" not in verify
+
+
+def installed_sources() -> list[str]:
+    """The checkout paths that cmake/install.cmake installs (dirs end in /)."""
+    text = (ROOT / "cmake" / "install.cmake").read_text()
+    sources = []
+    for args in re.findall(r"install\((?:PROGRAMS|FILES|DIRECTORY)\s+(.*?)\bDESTINATION",
+                           text, flags=re.DOTALL):
+        sources += [token for token in args.split() if "${" not in token]
+    return sources
+
+
+def release_trigger_covers(path: str, patterns: list[str]) -> bool:
+    for pattern in patterns:
+        if pattern.endswith("/**") and path.startswith(pattern[:-2]):
+            return True
+        if "/**" not in pattern and fnmatch.fnmatchcase(path, pattern):
+            return True
+    return False
+
+
+def test_a_pull_request_runs_the_release_builds_when_it_changes_an_installed_file():
+    sources = installed_sources()
+    assert "tools/silschema.py" in sources
+    patterns = release_trigger_paths()
+    uncovered = [source for source in sources
+                 if not release_trigger_covers(source, patterns)]
+    assert uncovered == []
