@@ -1,5 +1,8 @@
 name: proof-capture-windows
 
+# Manual only, not scheduled: this proof qualifies
+# host behavior, not external inputs, so no upstream input can drift.
+
 on:
   workflow_dispatch:
 
