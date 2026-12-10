@@ -308,7 +308,7 @@ line. It does not change the exit code.
 | --- | --- |
 | `manifest` | the Run was rejected before any Participant was stepped (exit `2`) |
 | `spawn` | the runner could not create the pipes or the process for a Process participant. A command that cannot be executed exits with status `127`, and the report gives `exit` with no Step |
-| `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, or a `ready` line that is not a JSON object |
+| `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, a `ready` line that is not a JSON object, a second response line for one request, or invalid base64 `data` |
 | `timeout` | a Participant missed its response deadline (`--participant-timeout-ms`) |
 | `exit` | a Process participant exited or was killed by a signal before the runner shut it down, or exited non-zero at shutdown |
 | `guard` | a Participant exceeded a Step-protocol size guard |

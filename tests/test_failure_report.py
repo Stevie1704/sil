@@ -97,6 +97,33 @@ def test_protocol_violation_is_reported_as_protocol(sil_run, tmp_path):
     assert "expected step_done" in report["message"]
 
 
+def test_extra_response_line_is_reported_with_its_step(sil_run, tmp_path):
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        command=[
+            sys.executable,
+            str(ROOT / "tests" / "participants" / "framing_fault.py"),
+            "extra", str(FAIL_AT_NS), "0",
+        ],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    proc, report_path = run(
+        sil_run, manifest.write(tmp_path / "extra.json").path
+    )
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["category"] == "protocol"
+    assert report["participant"] == "controller"
+    assert report["virtual_time_ns"] == FAIL_AT_NS
+    assert report["step_index"] == 3
+    assert report["message"] == (
+        "participant 'controller': extra data after the step_done response "
+        "of Step 3 at virtual time 30000000 ns"
+    )
+
+
 def publishing_manifest(tmp_path: Path, mode: str) -> Path:
     """A controller that publishes on `ticks` to a subscriber of capacity 1."""
     manifest = toy_manifest(duration_ns=100_000_000)

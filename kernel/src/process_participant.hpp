@@ -74,6 +74,12 @@ class ProcessParticipant {
                 const std::optional<Clock::time_point> &deadline,
                 std::optional<uint64_t> step_time);
   ParticipantRunError timeout_failure(std::optional<uint64_t> step_time);
+  // Called before each request after the first: stdout data that no request
+  // asked for is a protocol failure of the last response. It does not wait,
+  // so a line that arrives later is still read as the next answer.
+  void reject_unrequested_output();
+  // The protocol failure for data after the last response line.
+  ParticipantRunError extra_response_data();
   // Sends one request and parses its response line. A line that is not JSON
   // is a Step protocol violation.
   nlohmann::json exchange(const std::string &line,
