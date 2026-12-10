@@ -83,6 +83,7 @@ nav:
       - Visualization: docs/visualization.md
       - Comparisons: docs/comparison.md
       - Regression bundles: docs/regression-bundles.md
+      - Regression bundles in CI: docs/ci.md
       - Container deployment: docs/container.md
   - Reference:
       - Documentation index: docs/README.md
