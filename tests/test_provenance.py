@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from conftest import BUILD_DIR, ROOT
@@ -22,6 +23,21 @@ STEP_LOOP = (
     "    *'\"op\":\"shutdown\"'* ) exit 0 ;;\n"
     "  esac\n"
     "done\n"
+)
+
+# STEP_LOOP for a participant that runs with the Clock shim. Its interpreter is
+# this Python, not /bin/sh: macOS inserts no library into a platform binary
+# while SIP is on, and with SIP off (the GitHub macOS runner) dyld refuses the
+# arm64 shim in the arm64e /bin/sh, so the participant aborts.
+SHIMMED_STEP_LOOP = (
+    f"#!{sys.executable}\n"
+    "import sys\n"
+    "print('{\"op\":\"ready\"}', flush=True)\n"
+    "for line in sys.stdin:\n"
+    "    if '\"op\":\"step\"' in line:\n"
+    "        print('{\"op\":\"step_done\",\"out\":[]}', flush=True)\n"
+    "    elif '\"op\":\"shutdown\"' in line:\n"
+    "        break\n"
 )
 
 
@@ -57,8 +73,8 @@ def native_manifest(library: Path):
 def test_successful_record_binds_runner_process_and_machine(
     run_sil, sil_run, tmp_path
 ):
-    script = tmp_path / "participant.sh"
-    script.write_text(STEP_LOOP)
+    script = tmp_path / "participant.py"
+    script.write_text(SHIMMED_STEP_LOOP)
     script.chmod(0o755)
 
     manifest = toy_manifest(duration_ns=1)

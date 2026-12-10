@@ -15,7 +15,9 @@ from pathlib import Path
 import pytest
 
 from conftest import BUILD_DIR, file_sha256
-from test_provenance import STEP_LOOP, native_manifest, sidecar
+from test_provenance import (
+    SHIMMED_STEP_LOOP, STEP_LOOP, native_manifest, sidecar,
+)
 from test_replayer import record_producer_run, replay_manifest
 from toys import toy_manifest
 
@@ -29,9 +31,9 @@ def run(runner: Path, manifest: Path, out: Path | None, *options: str,
         env={**os.environ, **(env or {})})
 
 
-def executable_script(directory: Path) -> Path:
-    script = directory / "participant.sh"
-    script.write_text(STEP_LOOP)
+def executable_script(directory: Path, text: str = STEP_LOOP) -> Path:
+    script = directory / "participant"
+    script.write_text(text)
     script.chmod(0o755)
     return script
 
@@ -45,7 +47,7 @@ def mixed_manifest(directory: Path):
     payload.write_text("<OpenSCENARIO/>\n")
     manifest = native_manifest(library)
     manifest.add_process("process", command=[
-        str(executable_script(directory)), str(payload)],
+        str(executable_script(directory, SHIMMED_STEP_LOOP)), str(payload)],
         step_period_ns=10_000_000, shim=True)
     return manifest.write(directory / "manifest.json")
 
