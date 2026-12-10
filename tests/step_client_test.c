@@ -1,0 +1,271 @@
+/* The Step client's line handling, without a Run (issue #444).
+ *
+ * The Run-level conformance cases are in tests/test_step_protocol.py. This
+ * test covers what a Run cannot easily show: base64 at each length of a
+ * group, unknown keys, escaped strings, times above 2^53 and the rejection
+ * of malformed lines. Each case feeds lines to sil_step_run and compares the
+ * exact response lines.
+ */
+#include <sil/step_client.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+
+#define CHECK(cond)                                              \
+  do {                                                           \
+    if (!(cond)) {                                               \
+      fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, \
+              #cond);                                            \
+      ++failures;                                                \
+    }                                                            \
+  } while (0)
+
+#define INIT_X_Y                                                        \
+  "{\"op\":\"init\",\"name\":\"p\",\"protocol\":1,\"channels\":{"      \
+  "\"x\":{\"schema\":\"S\",\"direction\":\"in\"},"                     \
+  "\"y\":{\"schema\":\"S\",\"direction\":\"out\"}},\"schemas\":{}}\n"
+#define READY "{\"op\":\"ready\",\"protocol\":1}\n"
+#define SHUTDOWN "{\"op\":\"shutdown\"}\n"
+
+/* What the callbacks saw, for the checks after the loop. */
+struct seen {
+  char name[64];
+  char channels[256];
+  size_t channel_count;
+  uint64_t t, dt;
+  uint64_t publish_ns[8];
+  unsigned char bytes[64];
+  size_t size;
+  size_t input_count;
+  int steps;
+  sil_step_failure init_failure;
+  int fail_init;
+};
+
+static int record_init(sil_step_client *client, const char *name,
+                       const sil_step_channel *channels, size_t count,
+                       void *user) {
+  struct seen *seen = user;
+  snprintf(seen->name, sizeof seen->name, "%s", name);
+  seen->channel_count = count;
+  for (size_t i = 0; i < count; ++i) {
+    size_t used = strlen(seen->channels);
+    snprintf(seen->channels + used, sizeof seen->channels - used, "%s:%s:%s;",
+             channels[i].name, channels[i].schema,
+             channels[i].direction == SIL_STEP_IN ? "in" : "out");
+  }
+  if (seen->fail_init) {
+    sil_step_fail(client, seen->init_failure, "init \"refused\"");
+    return 1;
+  }
+  return 0;
+}
+
+/* Record the inputs, then publish each payload again on `y`. */
+static int echo_step(sil_step_client *client, uint64_t t, uint64_t dt,
+                     const sil_step_input *inputs, size_t count, void *user) {
+  struct seen *seen = user;
+  seen->t = t;
+  seen->dt = dt;
+  seen->input_count = count;
+  seen->size = 0;
+  ++seen->steps;
+  for (size_t i = 0; i < count; ++i) {
+    if (i < 8) seen->publish_ns[i] = inputs[i].publish_ns;
+    if (seen->size + inputs[i].size <= sizeof seen->bytes) {
+      memcpy(seen->bytes + seen->size, inputs[i].data, inputs[i].size);
+      seen->size += inputs[i].size;
+    }
+    if (sil_step_publish(client, "y", inputs[i].data, inputs[i].size) != 0)
+      return 1;
+  }
+  return 0;
+}
+
+/* Feed `lines` to the loop. The response lines go to `out` (a buffer of
+ * `out_size` bytes); the return value is the loop's. */
+static int run_lines(const char *lines, struct seen *seen, char *out,
+                     size_t out_size) {
+  FILE *in = tmpfile();
+  FILE *response = tmpfile();
+  if (in == NULL || response == NULL) {
+    perror("tmpfile");
+    exit(2);
+  }
+  fputs(lines, in);
+  rewind(in);
+  sil_step_callbacks callbacks = {record_init, echo_step, seen};
+  int code = sil_step_run(in, response, &callbacks);
+  rewind(response);
+  size_t used = fread(out, 1, out_size - 1, response);
+  out[used] = '\0';
+  fclose(in);
+  fclose(response);
+  return code;
+}
+
+static void test_base64_round_trips_each_group_length(void) {
+  /* RFC 4648 section 10 test vectors: "", "f", "fo", "foo", "foob", "fooba". */
+  static const char *const plain[] = {"", "f", "fo", "foo", "foob", "fooba"};
+  static const char *const padded[] = {"",         "Zg==", "Zm8=",
+                                       "Zm9v",     "Zm9vYg==", "Zm9vYmE="};
+  static const char *const unpadded[] = {"",     "Zg",     "Zm8",
+                                         "Zm9v", "Zm9vYg", "Zm9vYmE"};
+  for (int n = 0; n < 6; ++n) {
+    for (int form = 0; form < 2; ++form) {
+      char lines[512], expected[256], out[512];
+      snprintf(lines, sizeof lines,
+               INIT_X_Y
+               "{\"op\":\"step\",\"t\":0,\"dt\":10,\"in\":[{\"ch\":\"x\","
+               "\"t\":0,\"data\":\"%s\"}]}\n" SHUTDOWN,
+               form == 0 ? padded[n] : unpadded[n]);
+      snprintf(expected, sizeof expected,
+               READY "{\"op\":\"step_done\",\"out\":[{\"ch\":\"y\","
+                     "\"data\":\"%s\"}]}\n",
+               padded[n]);
+      struct seen seen = {0};
+      CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+      CHECK(seen.size == strlen(plain[n]));
+      CHECK(memcmp(seen.bytes, plain[n], seen.size) == 0);
+      CHECK(strcmp(out, expected) == 0);
+    }
+  }
+}
+
+static void test_unknown_keys_are_skipped(void) {
+  const char *lines =
+      "{\"future\":[1,-2.5e3,{\"a\":null,\"b\":true,\"c\":false}],"
+      "\"op\":\"init\",\"name\":\"p\",\"protocol\":1,"
+      "\"channels\":{\"x\":{\"schema\":\"S\",\"direction\":\"in\","
+      "\"note\":{\"deep\":[[],{}]}}},"
+      "\"schemas\":{\"S\":{\"fields\":[{\"name\":\"v\",\"type\":\"u8\","
+      "\"count\":4}]}}}\n"
+      "{\"op\":\"step\",\"extra\":\"\\u0041\",\"t\":5,\"dt\":10,"
+      "\"in\":[{\"ch\":\"x\",\"t\":1,\"data\":\"AQ==\",\"z\":0}]}\n" SHUTDOWN;
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  CHECK(strcmp(seen.channels, "x:S:in;") == 0);
+  CHECK(seen.t == 5 && seen.dt == 10);
+  CHECK(seen.size == 1 && seen.bytes[0] == 1);
+  CHECK(strcmp(out, READY "{\"op\":\"step_done\",\"out\":[{\"ch\":\"y\","
+                          "\"data\":\"AQ==\"}]}\n") == 0);
+}
+
+static void test_escaped_strings_decode_and_encode_again(void) {
+  /* The name and the Channel use escapes; the Channel goes out again. */
+  const char *lines =
+      "{\"op\":\"init\",\"name\":\"a\\\"b\\\\c\\/\\u00e9\\ud83d\\ude00\","
+      "\"protocol\":1,\"channels\":{\"q\\\"\\n\":{\"schema\":\"S\","
+      "\"direction\":\"in\"}},\"schemas\":{}}\n"
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"q\\\"\\n\","
+      "\"t\":0,\"data\":\"\"}]}\n" SHUTDOWN;
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  CHECK(strcmp(seen.name, "a\"b\\c/\xc3\xa9\xf0\x9f\x98\x80") == 0);
+  CHECK(strcmp(seen.channels, "q\"\n:S:in;") == 0);
+  CHECK(strcmp(out, READY "{\"op\":\"step_done\",\"out\":[{\"ch\":\"y\","
+                          "\"data\":\"\"}]}\n") == 0);
+}
+
+static void test_times_above_2_to_the_53_stay_exact(void) {
+  const char *lines =
+      INIT_X_Y
+      "{\"op\":\"step\",\"t\":9007199254740993,\"dt\":18446744073709551615,"
+      "\"in\":[{\"ch\":\"x\",\"t\":9007199254740993,\"data\":\"\"}]}\n"
+      SHUTDOWN;
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  CHECK(seen.t == 9007199254740993ull);
+  CHECK(seen.dt == 18446744073709551615ull);
+  CHECK(seen.publish_ns[0] == 9007199254740993ull);
+}
+
+static void test_malformed_lines_end_the_loop_without_output(void) {
+  static const char *const steps[] = {
+      "not json\n",
+      "{\"op\":\"step\",\"t\":0\n",
+      "{\"op\":1}\n",
+      "{\"op\":\"shutdown\"} x\n",
+      "[\"op\",\"step\"]\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[]}{}\n",
+      "{\"op\":\"step\",\"dt\":1,\"in\":[]}\n",
+      "{\"op\":\"step\",\"t\":-1,\"dt\":1,\"in\":[]}\n",
+      "{\"op\":\"step\",\"t\":1.5,\"dt\":1,\"in\":[]}\n",
+      "{\"op\":\"step\",\"t\":18446744073709551616,\"dt\":1,\"in\":[]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":{}}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"x\",\"t\":0}]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"x\",\"t\":0,"
+      "\"data\":\"QQ=Q\"}]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"x\",\"t\":0,"
+      "\"data\":\"QUFBQ\"}]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"x\",\"t\":0,"
+      "\"data\":\"Q===\"}]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[{\"ch\":\"x\",\"t\":0,"
+      "\"data\":\"QUFB=junk\"}]}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[],\"x\":\"\\q\"}\n",
+      "{\"op\":\"step\",\"t\":0,\"dt\":1,\"in\":[],\"x\":\"\x01\"}\n",
+      "{\"op\":\"launch\"}\n",
+      "",
+  };
+  for (size_t i = 0; i < sizeof steps / sizeof *steps; ++i) {
+    char lines[512], out[512];
+    snprintf(lines, sizeof lines, INIT_X_Y "%s", steps[i]);
+    struct seen seen = {0};
+    int code = run_lines(lines, &seen, out, sizeof out);
+    if (code == 0 || strcmp(out, READY) != 0 || seen.steps != 0)
+      fprintf(stderr, "malformed case %zu was accepted\n", i);
+    CHECK(code != 0);
+    CHECK(strcmp(out, READY) == 0);
+    CHECK(seen.steps == 0);
+  }
+}
+
+static void test_shm_channels_are_refused_before_on_init(void) {
+  const char *lines =
+      "{\"op\":\"init\",\"name\":\"p\",\"protocol\":1,\"channels\":{"
+      "\"x\":{\"schema\":\"S\",\"direction\":\"in\",\"transport\":\"shm\","
+      "\"shm_path\":\"/tmp/a\",\"shm_capacity\":8,\"shm_slots\":1}},"
+      "\"schemas\":{}}\n" SHUTDOWN;
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  CHECK(seen.channel_count == 0);
+  CHECK(strncmp(out, "{\"op\":\"fail\",\"reason\":\"", 23) == 0);
+  CHECK(strstr(out, "shm Channels need a later client") != NULL);
+  CHECK(strstr(out, "\"failure\"") == NULL);
+}
+
+static void test_init_failure_keeps_its_class_and_reason(void) {
+  char out[512];
+  struct seen manifest = {.fail_init = 1,
+                          .init_failure = SIL_STEP_FAIL_MANIFEST};
+  CHECK(run_lines(INIT_X_Y SHUTDOWN, &manifest, out, sizeof out) == 0);
+  CHECK(strcmp(out, "{\"op\":\"fail\","
+                    "\"reason\":\"init \\\"refused\\\"\"}\n") == 0);
+
+  struct seen run = {.fail_init = 1, .init_failure = SIL_STEP_FAIL_RUN};
+  CHECK(run_lines(INIT_X_Y SHUTDOWN, &run, out, sizeof out) == 0);
+  CHECK(strcmp(out, "{\"op\":\"fail\",\"failure\":\"run\","
+                    "\"reason\":\"init \\\"refused\\\"\"}\n") == 0);
+}
+
+int main(void) {
+  test_base64_round_trips_each_group_length();
+  test_unknown_keys_are_skipped();
+  test_escaped_strings_decode_and_encode_again();
+  test_times_above_2_to_the_53_stay_exact();
+  test_malformed_lines_end_the_loop_without_output();
+  test_shm_channels_are_refused_before_on_init();
+  test_init_failure_keeps_its_class_and_reason();
+  if (failures != 0) {
+    fprintf(stderr, "%d check(s) failed\n", failures);
+    return 1;
+  }
+  return 0;
+}

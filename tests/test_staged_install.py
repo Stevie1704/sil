@@ -538,6 +538,39 @@ def test_installed_participant_scaffold_runs_with_no_edits(
     assert check.stdout.startswith("deterministic: ")
 
 
+def test_installed_step_client_example_builds_and_checks(
+    installed_python: Path, staged_prefix: Path, tmp_path: Path,
+):
+    """Issue #444: a C Process participant built with `cc` against only the
+    installed Step client header and library."""
+    assert (staged_prefix / "include" / "sil" / "step_client.h").is_file()
+    assert (staged_prefix / "lib" / "libsil_step_client.a").is_file()
+    example = tmp_path / "step-client"
+    shutil.copytree(ROOT / "examples" / "step-client", example)
+    env = installed_environment(installed_python)
+    env["PATH"] = str(staged_prefix / "bin") + os.pathsep + env["PATH"]
+
+    def run(*command: str) -> subprocess.CompletedProcess:
+        proc = subprocess.run(command, cwd=tmp_path, env=env,
+                              capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        return proc
+
+    run("python", str(example / "manifest.py"), "manifest.json")
+    run("sil", "manifest", "validate", "manifest.json")
+    check = run("sil", "check", "manifest.json")
+    assert check.stdout.startswith("deterministic: ")
+    run("sil-run", "manifest.json", "-o", "run.mcap")
+
+    from sil.recording import read_records
+    beats = [(t, data) for topic, t, data in read_records(tmp_path / "run.mcap")
+             if topic == "heartbeat.out"]
+    # 100 Steps of 10 ms; each Beat is (seq, t_ns), packed little-endian.
+    assert len(beats) == 100
+    assert beats[3] == (30_000_000, (3).to_bytes(8, "little")
+                        + (30_000_000).to_bytes(8, "little"))
+
+
 def test_installed_csv_conversion_drives_the_staged_replay(
     installed_python: Path, staged_prefix: Path, tmp_path: Path,
 ):
