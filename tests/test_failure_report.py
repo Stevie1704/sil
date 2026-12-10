@@ -367,3 +367,34 @@ def test_native_library_without_init_is_a_manifest_error(
     ) in proc.stderr
     report = json.loads(report_path.read_text())
     assert report["category"] == "manifest"
+
+
+def test_stdout_read_failure_names_the_step_and_the_errno_text(
+    sil_run, build_dir, tmp_path
+):
+    # #432: a failed read of the child's stdout is not a child exit. The
+    # native fixture replaces the runner's read end at 5 ms, so the read for
+    # the Step at 10 ms fails with EBADF while the child still runs.
+    manifest = toy_manifest(duration_ns=100_000_000)
+    manifest.add_process(
+        "controller",
+        # Fails only after the Run has ended, so the child answers every Step.
+        command=[sys.executable, str(FAILURE_MODES), "exit", "1000000000"],
+        step_period_ns=STEP_PERIOD_NS,
+    )
+    manifest.add_native(
+        "breaker", library=str(build_dir / "stdout_breaker.silp"))
+    path = manifest.write(tmp_path / "read.json").path
+
+    proc, report_path = run(sil_run, path)
+
+    assert proc.returncode == 1, proc.stderr
+    report = json.loads(report_path.read_text())
+    assert report["message"] == (
+        "participant 'controller': cannot read stdout during Step 1 at "
+        "virtual time 10000000 ns: Bad file descriptor")
+    assert report["category"] == "run"
+    assert report["participant"] == "controller"
+    assert report["step_index"] == 1
+    assert report["virtual_time_ns"] == STEP_PERIOD_NS
+    assert "exited unexpectedly" not in proc.stderr

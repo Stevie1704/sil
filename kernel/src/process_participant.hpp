@@ -115,6 +115,9 @@ class ProcessParticipant {
   // Reaps a child that closed its end of the protocol, and describes how it
   // ended. Every "exited unexpectedly" diagnostic is made here.
   ParticipantRunError unexpected_exit();
+  // A failed system call on this Participant's pipes, with its system error.
+  // The child may still run, so this is a Run failure, not an exit.
+  ParticipantRunError system_call_failure(const std::string &action, int error);
   // "Step <i> at virtual time <t> ns" for the last Step sent. Only valid
   // after the first Step.
   std::string last_step() const;
