@@ -35,18 +35,19 @@ use one.
 The child gets these three descriptors also when the runner itself starts
 with stdin, stdout or stderr closed. The runner then opens `/dev/null` on each
 closed one at start, so its own output cannot go into the Recording or a pipe.
-The child starts with the default
-`SIGPIPE` disposition, although the runner ignores `SIGPIPE`; the runner
-leaves the other signal dispositions as they are. Compatibility: the protocol
-lines do not change. A child used to start with `SIGPIPE` ignored, so a write
-to a closed pipe gave `EPIPE`; now the default disposition ends the child
-instead. In a Run that passes, the runner keeps reading the child's stdout
-and stderr until it reaps the child, so a conforming participant cannot get
-`SIGPIPE` from the runner's pipes. After a Run failure, the runner can close
-them first, and a child that still writes can end by `SIGPIPE`; the Run has
-failed already. A participant that writes to another pipe, for example into
-`head`, now ends as its author expects. Python participants do not change:
-Python ignores `SIGPIPE` itself.
+The child starts with the default `SIGPIPE` disposition, although the runner
+ignores `SIGPIPE`. The runner leaves the other signal dispositions as they
+are.
+
+Compatibility: the protocol lines do not change. Before, a child started with
+`SIGPIPE` ignored, so a write to a closed pipe gave `EPIPE`. Now the default
+disposition ends the child instead. In a Run that passes, the runner reads
+the child's stdout and stderr until it reaps the child. Thus a conforming
+participant cannot get `SIGPIPE` from the runner's pipes. After a Run
+failure, the runner can close these pipes first. A child that still writes
+can then end by `SIGPIPE`, but the Run has failed already. A participant that
+writes to another pipe, for example into `head`, now ends as its author
+expects. Python participants do not change: Python ignores `SIGPIPE` itself.
 
 Changing directory must not strand commands written for the earlier launch
 contract. Before the fork, the kernel resolves each command word that names a
@@ -321,17 +322,18 @@ status 1 even though every Step succeeded, because work a participant only
 finishes at shutdown can fail there.
 
 The kernel waits for the direct child to exit. With `--participant-timeout-ms
-N`, the wait is `N` milliseconds of wall-clock time, and it starts before the
+N`, the wait is `N` milliseconds of wall-clock time. It starts before the
 kernel writes the `shutdown` line. Without the option, and for a participant
 that `--hold-deadline` names, the wait has no limit, as for `init` and `step`.
-During the wait the kernel keeps the child's stdout open: it reads and
+During the wait, the kernel keeps the child's stdout open. It reads and
 discards each byte that the child writes after `shutdown`, so such a write
 never gets `EPIPE`. It keeps reading stderr too. A termination signal to the
 runner ends the wait with category `interrupted`. When the bound expires, the
-child is sent SIGTERM and then, if it still does not exit, SIGKILL. That Run
-fails with category `timeout`, and the failure report names the participant,
-its last Step, and the signal that ended it. A child that exits nonzero, or
-dies on a signal that the kernel did not send, stays category `exit`.
+kernel sends SIGTERM to the child, then SIGKILL if the child does not exit.
+That Run fails with category `timeout`. The failure report names the
+participant, its last Step, and the signal that ended it. A child that exits
+nonzero, or dies on a signal that the kernel did not send, stays category
+`exit`.
 
 Compatibility (#428): before, the kernel closed stdout at once and gave the
 child about 2 s, then sent SIGTERM, and reported that signal as category
