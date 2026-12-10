@@ -1,6 +1,13 @@
 install(DIRECTORY include/sil/
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/sil)
 
+# A C or C++ Process participant links the Step client with the header above.
+# OPTIONAL: a build of only the runner targets still installs.
+if(TARGET sil_step_client)
+  install(TARGETS sil_step_client
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} OPTIONAL)
+endif()
+
 # Native participants need the schema compiler as well as the C ABI headers.
 # It is installed as a small, dependency-free command rather than as a
 # development-only build-tree fixture.
