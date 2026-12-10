@@ -300,7 +300,7 @@ line. It does not change the exit code.
 | `participant` | the name of the Participant that failed, or `null` |
 | `exit_status` | the exit status of a Process participant, or `null` |
 | `signal` | the signal that ended a Process participant, or `null` |
-| `virtual_time_ns` | the virtual time of the last Step sent to the Participant, or `null` before its first Step |
+| `virtual_time_ns` | the virtual time of the last Step sent to the Participant, or `null` before its first Step. For a Replay participant, the virtual time at which it published |
 | `step_index` | the 0-based index of that Step among the Participant's Steps, or `null`; always `null` for a Native participant |
 | `stderr_tail` | the last 20 lines that a Process participant wrote to stderr |
 
@@ -314,7 +314,7 @@ line. It does not change the exit code.
 | `guard` | a Participant exceeded a Step-protocol size guard |
 | `participant` | a Participant reported its own failure (`fail`, or a failed test assertion) |
 | `interrupted` | `sil-run` received a termination signal |
-| `run` | any other Run failure, for example a full subscriber route. When a Process participant published the Message, the report gives that Participant and its Step |
+| `run` | any other Run failure, for example a full subscriber route. When a Process participant published the Message, the report gives that Participant and its Step. When a Replay participant published the Message or could not read its Recording, the report gives that Participant and the Virtual time of the publish, with `step_index` `null` |
 
 The runner reads the stderr of each Process participant through a pipe. It
 writes what it reads to its own stderr unchanged, and keeps only the tail for
@@ -935,7 +935,12 @@ time.
 
 Opt a process participant in per participant via the manifest `shim` flag, and
 set the run's realtime `epoch_ns` (calendar time, ns since 1970) that
-realtime-class reads are offset from:
+realtime-class reads are offset from. `epoch_ns + duration_ns` must not exceed
+2^64 − 1; otherwise the realtime clock would wrap to 1970 inside the run.
+`sil-run` and `sil manifest validate` reject such a Manifest as a Manifest
+error (exit 2) that names both keys. This check is new: it rejects only
+Manifests whose realtime clock already ran backwards. Every other Manifest,
+with or without `epoch_ns`, is unchanged, and so is its hash:
 
 ```python
 m = Manifest(duration_ns=30_000_000, epoch_ns=1_700_000_000_000_000_000)

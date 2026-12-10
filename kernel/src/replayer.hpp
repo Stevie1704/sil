@@ -38,7 +38,8 @@ class Replayer {
 
   // Publishes every message recorded at exactly now_ns, in recording order.
   // Runs before task activations in the slot, or at the replayer's declared
-  // priority among them. May raise via Engine::fail.
+  // priority among them. A refused publish or an unreadable Recording throws
+  // ParticipantRunError with this replayer's name and now_ns.
   void publish_due(uint64_t now_ns);
 
  private:
