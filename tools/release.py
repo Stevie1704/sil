@@ -99,6 +99,9 @@ PACKAGED_DOCS = {
                     "start here: onboard a system under test with SiL, step by step"),
     "getting-started": ("docs/getting-started.md",
                         "run the ACC example or install a staged release"),
+    "first-run": ("docs/first-run.md",
+                  "the shortest path to a passing sil check for a Native "
+                  "library, a C/C++ vECU or an FMU"),
     "examples": ("docs/examples.md",
                  "copy installed adapters, bindings and preparation examples"),
     "running": ("docs/running.md",

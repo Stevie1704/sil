@@ -15,6 +15,7 @@ agent.
 | --- | --- |
 | Understand the execution model | [How SiL works](how-sil-works.md) |
 | Select how a system under test joins a Run | [Choose an integration](integrations.md) |
+| Get from an installed SiL to a passing `sil check` for a Native library, a C/C++ vECU or an FMU | [First Run](first-run.md) |
 | Onboard a system under test as a coding agent | [Agent guide](agent-guide.md) |
 | Get adapters, bindings and preparation scripts without a checkout | [Installed examples](examples.md) |
 | Run the ACC example or install a staged release | [Examples and installation](getting-started.md) |
