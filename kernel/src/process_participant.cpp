@@ -1231,6 +1231,11 @@ void ProcessParticipant::release_child(ChildProcessGroup &group) {
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
   reject_unrequested_output();
+  const ShutdownExit ended = stop_child();
+  check_shutdown_exit(ended.waited, ended.wait_status);
+}
+
+ProcessParticipant::ShutdownExit ProcessParticipant::stop_child() {
   // The bound starts before the shutdown line, as a Step deadline does.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
@@ -1240,6 +1245,11 @@ void ProcessParticipant::shutdown() {
   const int wait_status = waited == ExitWait::Exited ? group.terminate()
                                                      : group.escalate();
   release_child(group);
+  return {waited, wait_status};
+}
+
+void ProcessParticipant::check_shutdown_exit(ExitWait waited,
+                                             int wait_status) {
   if (waited == ExitWait::Interrupted)
     throw RunError(run_interrupt_message());
   const std::string after_step =

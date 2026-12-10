@@ -60,6 +60,16 @@ class ProcessParticipant {
 
   // How the bounded wait of `shutdown` for the direct child ended.
   enum class ExitWait { Exited, TimedOut, Interrupted };
+  struct ShutdownExit {
+    ExitWait waited;
+    int wait_status;
+  };
+  // Sends `shutdown`, waits for the child within the deadline, then reaps
+  // the group and releases the child's resources.
+  ShutdownExit stop_child();
+  // Throws the failure for an interrupted wait, a missed deadline, a non-zero
+  // exit status or a signal. A clean exit returns.
+  void check_shutdown_exit(ExitWait waited, int wait_status);
   // Writes the shutdown line, best effort, and closes the child's stdin.
   ChildProcessGroup send_shutdown();
   // Waits for the direct child to exit until `deadline`, or without a limit.
