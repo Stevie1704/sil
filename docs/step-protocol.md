@@ -21,10 +21,10 @@ Arena-backed (`transport: "shm"`) Channels with protocol 1 and 2 (see
 [Shared-memory payloads](#shared-memory-payloads)). The example is
 `examples/step-client/` (`sil examples`).
 
-This version answers `ready` with protocol 1 and carries inline payloads
-only. It answers an `init` line that declares a Channel with
-`transport: "shm"` with `fail`, which is a Manifest error (exit 2). The
-client is for correctness and integration effort. It is not a transport
+The client answers `ready` with protocol 2 when the `init` line offers 2,
+else with protocol 1. It maps each Arena at `init`. If a mapping fails, the
+client answers `fail` with a Run failure (exit 1). The client is for
+correctness and integration effort. It is not a transport
 optimization and it claims no performance figure. It answers the "ship or
 document" side question of
 [#125](https://github.com/Stevie1704/sil/issues/125); the measurement gate
