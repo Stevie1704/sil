@@ -63,6 +63,8 @@ agent.
   status when an older design statement differs. The
   [live observation and Run control](adr/0005-live-observation-and-run-control.md)
   ADR is accepted: it defers live mode and records its contract. The
+  [SHA-256 backend](adr/0006-sha256-backend-static-openssl.md) ADR links
+  OpenSSL EVP statically for kernel hashing (#325). The
   [source-owned Native scopes](adr/0007-source-owned-native-scope-observer.md)
   ADR accepts the [source-scope contract](proposals/native-source-scopes.md)
   (#360), and it is implemented (#371, #372, #373).
