@@ -1,0 +1,37 @@
+name: sil-regression
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      # SiL 0.4.0, linux/amd64 platform digest. Not the index digest.
+      SIL_IMAGE: ghcr.io/stevie1704/sil@sha256:2235c51e8b7ee95cf230234b9992bebc48a74734be6c82377a8550badc81443c
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Pull the pinned runtime image
+        run: docker pull "$SIL_IMAGE"
+
+      - name: Build, prepare and seal the bundles in the image
+        run: ci/sil-ci.sh prepare "$SIL_IMAGE" "$RUNNER_TEMP/bundles"
+
+      - name: Run the regression matrix
+        run: ci/sil-ci.sh matrix "$SIL_IMAGE" "$RUNNER_TEMP/bundles/cases.json" matrix
+
+      - name: Keep the matrix results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sil-matrix
+          path: |
+            matrix/junit.xml
+            matrix/summary.json
+            matrix/logs/

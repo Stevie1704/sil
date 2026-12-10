@@ -31,6 +31,7 @@ agent.
 | Open a Recording in an external viewer such as Foxglove, or play it to Foxglove's playback controls | [Visualization export and served playback](visualization.md) |
 | Compare outputs against a reference trajectory | [Comparisons](comparison.md) |
 | Seal and run regression cases and matrices | [Regression bundles](regression-bundles.md) |
+| Run a sealed regression matrix in GitHub Actions with the pinned image | [Regression bundles in CI](ci.md) |
 | Run one Manifest in a Linux container | [Container deployment](container.md) |
 | Find acceptance evidence and maintained models | [Acceptance proofs](acceptance.md) |
 | Understand routing measurements and memory costs | [Performance](performance.md), [routing baseline](bench/routing-baseline.md), [large-message baseline](bench/large-message-routing-baseline.md), [diagnostics overhead](bench/diagnostics-overhead.md), [record mode digest](bench/record-mode-digest.md), [provenance qualification](bench/provenance-qualification.md), [ADAS execution cost](../proofs/adas-cost/README.md) |

@@ -1,0 +1,80 @@
+"""The adopter CI example (issue #446): the page, the job and the JUnit check."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from conftest import ROOT
+
+from sil.matrix import write_junit
+
+EXAMPLE = ROOT / "examples" / "ci" / "github-actions.yml"
+PAGE = ROOT / "docs" / "ci.md"
+CHECK = ROOT / "tools" / "check_matrix_junit.py"
+
+
+def yaml_blocks(markdown: str) -> list[str]:
+    return re.findall(r"^```yaml\n(.*?)^```$", markdown, flags=re.MULTILINE | re.DOTALL)
+
+
+def test_the_page_shows_the_example_job_unchanged():
+    assert yaml_blocks(PAGE.read_text()) == [EXAMPLE.read_text()]
+
+
+def _junit(tmp_path: Path, statuses: dict[str, str]) -> Path:
+    """The junit.xml that `sil bundle matrix` writes for these case statuses."""
+    results = [{"name": name, "status": status, "reason": "" if status == "pass" else "x",
+                "required": status == "pass", "observations": {"duration_s": 1.0},
+                "evidence": None, "log": None}
+               for name, status in statuses.items()]
+    write_junit(tmp_path, results)
+    return tmp_path / "junit.xml"
+
+
+def _check(junit: Path, *expected: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(CHECK), str(junit), *expected],
+                          capture_output=True, text=True)
+
+
+def test_the_junit_check_accepts_the_expected_results(tmp_path: Path):
+    junit = _junit(tmp_path, {"library": "pass", "fmu-replay": "pass",
+                              "wrong-lock": "manifest-error"})
+    proc = _check(junit, "library=pass", "fmu-replay=pass", "wrong-lock=error")
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_the_junit_check_names_each_unexpected_result(tmp_path: Path):
+    junit = _junit(tmp_path, {"library": "behavioral-failure", "wrong-lock": "pass"})
+    proc = _check(junit, "library=pass", "fmu-replay=pass", "wrong-lock=error")
+    assert proc.returncode == 1
+    assert proc.stderr.splitlines() == [
+        "library: expected pass, got failure",
+        "fmu-replay: expected pass, got no testcase",
+        "wrong-lock: expected error, got pass",
+    ]
+
+
+def test_the_junit_check_refuses_an_unexpected_case(tmp_path: Path):
+    junit = _junit(tmp_path, {"library": "pass", "extra": "timeout"})
+    proc = _check(junit, "library=pass")
+    assert proc.returncode == 1
+    assert proc.stderr.splitlines() == ["extra: expected no testcase, got error"]
+
+
+def test_the_example_job_pins_the_image_by_digest_and_keeps_results_on_failure():
+    job = EXAMPLE.read_text()
+    assert re.search(r"SIL_IMAGE: ghcr\.io/stevie1704/sil@sha256:[0-9a-f]{64}\n", job)
+    uploads = re.findall(r"if: always\(\)\n\s+uses: actions/upload-artifact@[0-9a-f]{40} ", job)
+    assert len(uploads) == 1
+    for kept in ("matrix/junit.xml", "matrix/summary.json", "matrix/logs/"):
+        assert kept in job
+
+
+def test_the_repository_workflow_runs_the_published_script():
+    workflow = (ROOT / ".github" / "workflows" / "adopter-ci-example.yml").read_text()
+    assert "examples/ci/sil-ci.sh prepare " in workflow
+    assert "examples/ci/sil-ci.sh matrix " in workflow
+    assert "- 'examples/ci/**'" in workflow
