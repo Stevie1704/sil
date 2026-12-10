@@ -230,9 +230,20 @@ def test_support_names_macos_as_a_development_host_without_support():
     assert "`test-macos`" in support
     tier = support.split("### Development host", 1)[1].split("\n#", 1)[0]
     tier = " ".join(tier.split())  # line wraps do not matter
-    for limit in ("release artifact", "determinism guarantee", "Clock shim",
-                  "profiling", "not a valid bit comparison"):
+    for limit in ("release artifact", "determinism guarantee", "profiling",
+                  "not a valid bit comparison"):
         assert limit in tier, limit
+    # The build makes the shim dylib and test-macos runs its tests.
+    assert "no Clock shim" not in tier
+    assert "not a supported Clock-control path" in tier
+
+
+def test_support_names_each_python_that_ci_tests():
+    support = " ".join((ROOT / "SUPPORT.md").read_text().split())
+    assert "not exercised" not in support
+    for interpreter in ("Python 3.11.2", "Python 3.12 of the `ubuntu-24.04`",
+                        "newest stable CPython", "`test-macos`"):
+        assert interpreter in support, interpreter
 
 
 def unpinned_uses(workflow: str) -> list[str]:
