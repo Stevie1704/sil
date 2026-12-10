@@ -165,6 +165,53 @@ protocol 2. The representation present on the line is authoritative. A child
 failure at Step time is a run failure, not a Manifest error; only a `fail`
 answering `init` is a Manifest error.
 
+### One response line per request
+
+The child writes exactly one line for each `init` and each `step` request, and
+no line for `shutdown`. The kernel checks this rule at two points:
+
+- When it reads a response line, the kernel checks that no byte follows that
+  line in the same read.
+- Before it writes the next request (`step` or `shutdown`), the kernel checks
+  without a wait that stdout has no data.
+
+Data at one of these points is a `protocol` failure (exit 1). The diagnostic
+names the participant and the request whose response had the extra data, for
+example `participant 'x': extra data after the step_done response of Step 4
+at virtual time 40000000 ns`, or `extra data after the ready response during
+initialization`. The failure report gives that Step in `step_index` and
+`virtual_time_ns`. The kernel publishes no output of a Step whose response
+had extra data in the same read.
+
+Limit: without sequence numbers, the kernel cannot find a stray line that
+arrives after its check and before the real answer. It reads that line as the
+answer to the next request. Thus stdout stays reserved for protocol lines.
+Write logs and debug output to stderr.
+
+### Inline base64
+
+`data` is RFC 4648 base64 with the standard alphabet (`A-Z`, `a-z`, `0-9`,
+`+`, `/`). Padding with `=` is optional. When padding is present, it is one or
+two `=` at the end, and it completes the last group of 4 characters. The
+kernel rejects these forms as a `protocol` failure that names the
+participant, the Channel and the Step:
+
+- a `=` that is not at the end, or any character after the padding;
+- more than two `=`;
+- padding that does not end a group of 4 characters;
+- a length without padding that leaves one character in the last group
+  (length mod 4 is 1).
+
+`QUFB`, `QUE=`, `QUE`, `QQ==` and `QQ` are valid. `QUFB=junk`, `QQ=Q`, `Q===`
+and `QUFBQ` are not.
+
+Compatibility: these two rules (framing and base64) apply from the release
+after v0.4.0 on. Earlier kernels read a second line as the answer to the next
+request, and stopped base64 decoding at the first `=`. A conforming participant
+writes one line per request and standard base64, so it is not affected. The
+kernel's own `data` encoding does not change, and the Recording of a valid Run
+does not change.
+
 The same `--participant-timeout-ms N` deadline starts anew before the kernel
 writes every `step` request. It covers the write of the request and the
 complete wait for its `step_done` response. A `step` line can be larger than

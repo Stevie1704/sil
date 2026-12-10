@@ -17,6 +17,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -84,27 +85,50 @@ int8_t b64_value(uint8_t ch) {
   return table[ch];
 }
 
+// Inline payloads are RFC 4648 base64. Padding is optional, but when it is
+// there it completes the last 4-character group. The codec adds the Channel.
+struct InvalidBase64 : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+// The characters before the padding. This checks the length and the padding
+// only: a character outside the alphabet, including a '=' before the end,
+// is rejected by b64_decode.
+size_t b64_data_chars(const std::string &in) {
+  size_t padding = 0;
+  while (padding < 3 && padding < in.size() &&
+         in[in.size() - 1 - padding] == '=')
+    ++padding;
+  if (padding > 2) throw InvalidBase64("more than two padding characters");
+  if (padding > 0 && in.size() % 4 != 0)
+    throw InvalidBase64("padding does not end a 4-character group");
+  const size_t chars = in.size() - padding;
+  if (chars % 4 == 1)
+    throw InvalidBase64("length leaves a single character in the last group");
+  return chars;
+}
+
 // What b64_decode would produce, without decoding and without allocating.
 // The budget check runs before the payloads exist, so walking every character
 // a second time would put the whole inline decode cost on the line twice; the
-// count is arithmetic instead. b64_decode emits one byte per 8 accumulated
-// bits and stops at the first '=', so n source characters yield floor(3n/4).
-// Splitting n into quotient and remainder keeps the product inside size_t.
-// Characters outside the alphabet are not rejected here: b64_decode raises
-// that, and a Step that trips this budget fails the Run either way.
+// count is arithmetic instead. Every 4 data characters yield 3 bytes, and a
+// last group of 2 or 3 characters yields 1 or 2. Splitting the count into
+// quotient and remainder keeps the product inside size_t.
 size_t b64_decoded_size(const std::string &in) {
-  const size_t chars = std::min(in.find('='), in.size());
+  const size_t chars = b64_data_chars(in);
   return chars / 4 * 3 + chars % 4 * 3 / 4;
 }
 
 std::vector<uint8_t> b64_decode(const std::string &in) {
+  const size_t chars = b64_data_chars(in);
   std::vector<uint8_t> out;
   uint32_t acc = 0;
   int bits = 0;
-  for (char ch : in) {
-    if (ch == '=') break;
-    int8_t v = b64_value(uint8_t(ch));
-    if (v < 0) throw RunError("invalid base64 in participant message");
+  for (size_t i = 0; i < chars; ++i) {
+    int8_t v = b64_value(uint8_t(in[i]));
+    if (v < 0)
+      throw InvalidBase64("character " + std::to_string(i) +
+                          " is not in the base64 alphabet");
     acc = acc << 6 | uint32_t(v);
     bits += 6;
     if (bits >= 8) {
@@ -364,6 +388,10 @@ class ProcessParticipant::StepCodec {
       item["shm_seq"] = arenas_.write(channel, slot, bytes);
     }
 
+    std::string describe(const std::string &channel) const {
+      return arenas_.describe(channel);
+    }
+
     std::vector<uint8_t> decode(const json &item, const std::string &channel) {
       const size_t slot = item.value("shm_slot", size_t{0});
       const size_t available = available_slots(channel);
@@ -412,7 +440,12 @@ class ProcessParticipant::StepCodec {
     size_t total = 0;
     for (const json &item : outputs) {
       if (!is_inline(item)) continue;
-      const size_t bytes = InlineAdapter::decoded_size(item);
+      size_t bytes;
+      try {
+        bytes = InlineAdapter::decoded_size(item);
+      } catch (const InvalidBase64 &e) {
+        throw invalid_base64(item, e);
+      }
       if (bytes > std::numeric_limits<size_t>::max() - total)
         throw RunError("inline payload byte count overflows size_t");
       total += bytes;
@@ -427,15 +460,24 @@ class ProcessParticipant::StepCodec {
       output.channel = item.at("ch").get<std::string>();
       // A Channel can legally carry inline fallbacks once its Arena slots
       // are full, so the Transport is read per Message, never per Channel.
-      output.bytes = is_inline(item)
-                         ? InlineAdapter::decode(item)
-                         : arena_.decode(item, output.channel);
+      try {
+        output.bytes = is_inline(item)
+                           ? InlineAdapter::decode(item)
+                           : arena_.decode(item, output.channel);
+      } catch (const InvalidBase64 &e) {
+        throw invalid_base64(item, e);
+      }
       outputs.push_back(std::move(output));
     }
     return outputs;
   }
 
  private:
+  RunError invalid_base64(const json &item, const InvalidBase64 &e) const {
+    return RunError(arena_.describe(item.at("ch").get<std::string>()) +
+                    ": invalid base64 data: " + e.what());
+  }
+
   ArenaAdapter arena_;
 };
 
@@ -762,6 +804,7 @@ ProcessParticipant::~ProcessParticipant() {
 }
 
 void ProcessParticipant::step(uint64_t now_ns) {
+  reject_unrequested_output();
   // Merge visible inputs across channels in global publish order.
   std::vector<StepInput> messages;
   for (;;) {
@@ -859,8 +902,9 @@ ProcessParticipant::decode_step_done(const json &done, uint64_t now_ns) {
   } catch (const ParticipantRunError &) {
     throw;
   } catch (const RunError &e) {
-    // Stale Arena sequences and capacity violations come from the codec.
-    throw failure(FailureCategory::Protocol, e.what());
+    // Invalid base64, stale Arena sequences and capacity violations come
+    // from the codec, which knows the Channel but not the Step.
+    throw failure(FailureCategory::Protocol, e.what() + step_context());
   } catch (const json::exception &e) {
     throw failure(FailureCategory::Protocol,
                   "participant '" + name_ + "': malformed step_done" +
@@ -893,7 +937,39 @@ std::string ProcessParticipant::request_response(
   // The deadline starts before the write, so it covers the complete exchange.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   send_line(line, deadline, step_time);
-  return read_line(deadline, step_time);
+  std::string response = read_line(deadline, step_time);
+  // One line answers one request. A byte that arrived with the answer would
+  // otherwise be read as the answer to the next request.
+  if (!read_buffer_.empty()) throw extra_response_data();
+  return response;
+}
+
+void ProcessParticipant::reject_unrequested_output() {
+  pollfd descriptor{child_stdout_, POLLIN, 0};
+  int ready;
+  do ready = poll(&descriptor, 1, 0);
+  while (ready < 0 && errno == EINTR);
+  if (ready < 0)
+    throw RunError("participant '" + name_ + "': poll failed");
+  // End of file sets only POLLHUP on Linux; the next request finds that exit.
+  if (ready == 0 || (descriptor.revents & POLLIN) == 0) return;
+  char byte;
+  ssize_t n;
+  do n = read(child_stdout_, &byte, 1);
+  while (n < 0 && errno == EINTR);
+  if (n > 0) throw extra_response_data();
+}
+
+ParticipantRunError ProcessParticipant::extra_response_data() {
+  if (steps_sent_ == 0)
+    return failure(FailureCategory::Protocol,
+                   "participant '" + name_ +
+                       "': extra data after the ready response during "
+                       "initialization");
+  return failure(FailureCategory::Protocol,
+                 "participant '" + name_ +
+                     "': extra data after the step_done response of " +
+                     last_step());
 }
 
 std::optional<ProcessParticipant::Clock::time_point>
@@ -1211,6 +1287,7 @@ int ProcessParticipant::reap_child(ChildProcessGroup &group, bool grace) {
 
 void ProcessParticipant::shutdown() {
   if (!alive_) return;
+  reject_unrequested_output();
   // The bound starts before the shutdown line, as a Step deadline does.
   const std::optional<Clock::time_point> deadline = deadline_from_now();
   ChildProcessGroup group = send_shutdown();
