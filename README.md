@@ -88,8 +88,8 @@ Check the packaged example in a temporary directory:
 ```
 
 To bring your own system under test, follow its path in
-[First Run](docs/first-run.md): a Native library, a C or C++ vECU, or an FMU,
-each from installation to a passing `sil check`.
+[First Run](docs/first-run.md). It has a path for a Native library, a C or
+C++ vECU and an FMU, each from installation to a passing `sil check`.
 
 In your project directory, run `sil skill install` to give your coding agent
 the installed version's guide and commands. Use `sil docs agent-guide` to
