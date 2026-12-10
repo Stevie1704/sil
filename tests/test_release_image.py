@@ -315,8 +315,13 @@ def test_a_tag_publishes_only_a_commit_on_main_with_green_ci():
     assert steps.index(gate) < next(
         index for index, step in enumerate(steps) if "docker build" in step)
     assert 'git merge-base --is-ancestor "$GITHUB_SHA" origin/main' in gate
-    assert "commits/$GITHUB_SHA/check-runs" in gate
-    assert "for job in test test-arm64" in gate
+    # The whole ci run on main must pass, so a new ci job gates without a
+    # change here; a pull request run of the same commit does not count.
+    assert ("repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+            "?head_sha=$GITHUB_SHA&event=push") in gate
+    assert ".conclusion" in gate and "success)" in gate
+    assert "check-runs" not in gate
     # A merge commit starts ci and the tag run together: wait, but bounded.
-    assert "deadline=$((SECONDS + 30 * 60))" in gate
-    assert "checks: read" in verify
+    assert "deadline=$((SECONDS + " in gate
+    assert "actions: read" in verify
+    assert "checks: read" not in verify

@@ -38,11 +38,11 @@ with publishing disabled.
    ```
 
    Tag a commit on `main`. Before the approval, the `verify` job refuses the
-   tag if its commit is not an ancestor of `main`, or if the `test` and
-   `test-arm64` jobs of `ci` did not succeed on it. A merge commit starts
-   `ci` and the tag run together, so `verify` waits up to 30 minutes for
-   `ci`; it fails if `ci` is still running then. Rerun the release after
-   `ci` passes.
+   tag if its commit is not an ancestor of `main`, or if the `ci` run of the
+   push to `main` did not succeed on it. Every `ci` job counts, and a pull
+   request run of the same commit does not. A merge commit starts `ci` and
+   the tag run together, so `verify` waits up to 30 minutes for `ci`; it
+   fails if `ci` is still running then. Rerun the release after `ci` passes.
 
    Configure the `release` GitHub environment with required maintainer review.
    The publish job has only `contents: write` and `packages: write`; it checks
