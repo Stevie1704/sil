@@ -266,7 +266,8 @@ jobs:
           uv pip install -p .venv/bin/python \
             --constraint python/requirements-dev.lock -e "python/[dev]"
           useradd --create-home builder
-          chown -R builder "$GITHUB_WORKSPACE"
+          # The tests run `uv build` as builder in the cache of setup-uv.
+          chown -R builder "$GITHUB_WORKSPACE" "$UV_CACHE_DIR"
 
       - name: Set up the latest Python environment
         if: matrix.leg == 'latest'
