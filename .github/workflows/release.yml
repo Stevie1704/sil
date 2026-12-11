@@ -17,6 +17,7 @@ on:
       - 'kernel/**'
       - 'shim/**'
       - 'source_scope/**'
+      - 'step_client/**'
       - 'include/**'
       - 'python/**'
       - 'container/**'
