@@ -15,6 +15,9 @@ SiL runtime image. The job:
 5. keeps `junit.xml`, `summary.json` and the case logs, also when the
    matrix fails.
 
+For a C/vECU or your own native library, prepare the bundle as in
+[First Run](first-run.md#seal-a-bundle), at its final path in the image.
+
 The host runner needs Docker only. It needs no SiL installation, no Python
 and no SiL source checkout.
 
