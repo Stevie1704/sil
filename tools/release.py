@@ -153,6 +153,8 @@ PACKAGED_DOCS = {
     "ci": ("docs/ci.md",
            "run a sealed regression matrix in GitHub Actions with the pinned image"),
     "container": ("docs/container.md", "run one Manifest in a Linux container"),
+    "kubernetes": ("docs/kubernetes.md",
+                   "run a Kubernetes Job: fetch inputs, run, upload outputs"),
     "glossary": ("GLOSSARY.md", "the domain terms SiL uses"),
     "support": ("SUPPORT.md",
                 "supported machine class, compatibility policy, determinism scope"),

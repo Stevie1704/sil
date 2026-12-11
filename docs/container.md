@@ -49,6 +49,9 @@ docker run --rm --network none \
   --participant-timeout-ms 5000 --no-recording
 ```
 
+To run in a Kubernetes Job with inputs from blob storage, see
+[Kubernetes Jobs](kubernetes.md).
+
 A private image can add Participant artifacts without changing the production
 runtime surface. Name their image paths in the mounted Manifest:
 

@@ -45,6 +45,7 @@ on:
       - 'docs/fmi.md'
       - 'docs/fmu-coupling.md'
       - 'docs/getting-started.md'
+      - 'docs/kubernetes.md'
       - 'docs/library.md'
       - 'docs/measuring.md'
       - 'docs/process-participants.md'

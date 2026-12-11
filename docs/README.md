@@ -39,6 +39,7 @@ agent.
 | Seal and run regression cases and matrices | [Regression bundles](regression-bundles.md) |
 | Run a sealed regression matrix in GitHub Actions with the pinned image | [Regression bundles in CI](ci.md) |
 | Run one Manifest in a Linux container | [Container deployment](container.md) |
+| Start a Run as a Kubernetes Job that a platform service starts, with inputs from blob storage | [Kubernetes Jobs](kubernetes.md) |
 | Find acceptance evidence and maintained models | [Acceptance proofs](acceptance.md) |
 | Understand routing measurements and memory costs | [Performance](performance.md), [routing baseline](bench/routing-baseline.md), [large-message baseline](bench/large-message-routing-baseline.md), [diagnostics overhead](bench/diagnostics-overhead.md), [record mode digest](bench/record-mode-digest.md), [provenance qualification](bench/provenance-qualification.md), [ADAS execution cost](../proofs/adas-cost/README.md) |
 
