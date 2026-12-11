@@ -163,6 +163,7 @@ typedef enum json_kind {
 typedef struct json {
   json_kind kind;
   const char *key;     /* member name, inside an object */
+  size_t key_length;   /* of `key`; more than strlen(key) if it has a NUL */
   char *string;        /* JSON_STRING, decoded and NUL-terminated in place */
   size_t length;       /* of `string` */
   bool is_u64;         /* JSON_NUMBER: a non-negative integer in uint64_t */
@@ -336,8 +337,8 @@ static int parse_items(parser *p, json *node, char close, bool members) {
   if (consume(p, close)) return 0;
   do {
     const char *key = NULL;
+    size_t length = 0;
     if (members) {
-      size_t length;
       skip_space(p);
       key = parse_string(p, &length);
       if (key == NULL || !consume(p, ':')) return -1;
@@ -345,6 +346,7 @@ static int parse_items(parser *p, json *node, char close, bool members) {
     json *item = parse_value(p);
     if (item == NULL) return -1;
     item->key = key;
+    item->key_length = length;
     *tail = item;
     tail = &item->next;
   } while (consume(p, ','));
@@ -656,6 +658,17 @@ static outcome handle_init(sil_step_client *client, const json *request,
   if (name == NULL || channels == NULL || channels->kind != JSON_OBJECT)
     return protocol_error("init needs a string name and a channels object");
 
+  for (json *item = channels->child; item != NULL; item = item->next) {
+    if (strlen(item->key) == item->key_length) continue;
+    /* A Manifest error: this client cannot honour such a contract. */
+    char reason[512];
+    snprintf(reason, sizeof reason,
+             "channel '%s' has a NUL byte in its name; the Step client gives "
+             "Channel names as C strings",
+             item->key);
+    outcome result = send_fail(client, false, reason);
+    return result == CONTINUE ? DONE : result;
+  }
   size_t channel_count = child_count(channels);
   sil_step_channel *declared =
       calloc(channel_count ? channel_count : 1, sizeof *declared);
@@ -841,9 +854,16 @@ int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks) {
   return result == DONE ? 0 : 1;
 }
 
+/* The output slots of `a` in one Step. Under protocol 1 an `out` item has
+ * no `shm_slot`, which means slot 0, so only slot 0 is usable. */
+static uint64_t output_slots(const sil_step_client *client, const arena *a) {
+  return client->protocol >= STEP_PROTOCOL_INDEXED_SLOTS ? a->slots : 1;
+}
+
 /* Write one output into the next free slot of `a` and append the rest of
- * its `out` item. The first `slots` Messages of a Channel in a Step use the
- * slots in order; `shm_slot` goes on the wire only under protocol 2. */
+ * its `out` item. The first output_slots() Messages of a Channel in a Step
+ * use the slots in order; `shm_slot` goes on the wire only under
+ * protocol 2. */
 static int publish_to_arena(sil_step_client *client, arena *a,
                             const void *data, size_t size) {
   if (size > a->capacity) {
@@ -883,7 +903,7 @@ int sil_step_publish(sil_step_client *client, const char *channel,
   size_t before = b->len;
   bool failed = (client->output_count && buffer_puts(b, ",")) ||
                 buffer_puts(b, "{\"ch\":") || buffer_json_string(b, channel);
-  if (!failed && a != NULL && a->next_slot < a->slots) {
+  if (!failed && a != NULL && a->next_slot < output_slots(client, a)) {
     failed = publish_to_arena(client, a, data, size) != 0;
   } else {
     failed = failed || buffer_puts(b, ",\"data\":\"") ||

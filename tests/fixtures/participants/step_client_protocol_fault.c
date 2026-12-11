@@ -18,16 +18,43 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* The text of the string value of `"key":"`, copied into `out`. */
+/* The byte that the escape `\X` gives, or -1 for `\u` and unknown ones. */
+static int simple_escape(char escape) {
+  static const char from[] = "\"\\/bfnrt", to[] = "\"\\/\b\f\n\r\t";
+  const char *at = strchr(from, escape);
+  return escape != '\0' && at != NULL ? to[at - from] : -1;
+}
+
+/* The text of the string value of `"key":"`, decoded into `out`. A path
+ * under a TMPDIR with a quote or a backslash arrives escaped. Only the
+ * `\uXXXX` escapes below U+0800 are decoded. */
 static int string_value(const char *line, const char *key, char *out,
                         size_t out_size) {
   const char *at = strstr(line, key);
   if (at == NULL) return -1;
-  at += strlen(key);
-  const char *end = strchr(at, '"');
-  if (end == NULL || (size_t)(end - at) >= out_size) return -1;
-  memcpy(out, at, (size_t)(end - at));
-  out[end - at] = '\0';
+  size_t used = 0;
+  for (at += strlen(key); *at != '"'; ++at) {
+    if (*at == '\0' || used + 2 >= out_size) return -1;
+    if (*at != '\\') {
+      out[used++] = *at;
+      continue;
+    }
+    int c = simple_escape(*++at);
+    if (c >= 0) {
+      out[used++] = (char)c;
+      continue;
+    }
+    unsigned code;
+    if (*at != 'u' || sscanf(at + 1, "%4x", &code) != 1 || code >= 0x800)
+      return -1;
+    at += 4;
+    if (code >= 0x80) {
+      out[used++] = (char)(0xc0 | code >> 6);
+      code = 0x80 | (code & 0x3f);
+    }
+    out[used++] = (char)code;
+  }
+  out[used] = '\0';
   return 0;
 }
 
@@ -45,7 +72,8 @@ int main(int argc, char **argv) {
   size_t line_size = 0;
   while (getline(&line, &line_size, stdin) > 0) {
     if (strstr(line, "\"op\":\"init\"") != NULL) {
-      /* The only Channel is the shm Channel; its name opens `channels`. */
+      /* The only Channel is the shm Channel; its name opens `channels`.
+       * The name goes out again without escapes, so it must need none. */
       const char *capacity_at = strstr(line, "\"shm_capacity\":");
       if (string_value(line, "\"channels\":{\"", channel, sizeof channel) ||
           string_value(line, "\"shm_path\":\"", path, sizeof path) ||

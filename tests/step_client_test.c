@@ -351,6 +351,32 @@ static void test_protocol_one_writes_no_slot_index(void) {
   arenas_remove(&a);
 }
 
+/* Under protocol 1 an `out` item has no `shm_slot`, which means slot 0. So
+ * the client uses only slot 0 and then inline (docs/step-protocol.md), also
+ * when the Arena has more slots (issue #463). */
+static void test_protocol_one_uses_only_slot_zero_of_a_multislot_arena(void) {
+  struct arenas a = {0};
+  put_input(&a, 0, 3, SCHEMA_SIZE, 0xd0);
+  arenas_create(&a);
+  char lines[2048], out[1024];
+  init_with_arenas(lines, sizeof lines, &a, 1,
+                   "{\"op\":\"step\",\"t\":0,\"dt\":10,\"in\":["
+                   "{\"ch\":\"x\",\"t\":0,\"shm_seq\":3},"
+                   "{\"ch\":\"x\",\"t\":1,\"data\":\"AQ==\"}]}\n");
+  struct seen seen = {0};
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  CHECK(strcmp(out, READY "{\"op\":\"step_done\",\"out\":["
+                          "{\"ch\":\"y\",\"shm_seq\":1},"
+                          "{\"ch\":\"y\",\"data\":\"AQ==\"}]}\n") == 0);
+  unsigned char y[SLOTS * STRIDE];
+  static const unsigned char zero[STRIDE];
+  FILE *file = fopen(a.y, "rb");
+  CHECK(file != NULL && fread(y, 1, sizeof y, file) == sizeof y);
+  if (file != NULL) fclose(file);
+  CHECK(memcmp(y + STRIDE, zero, STRIDE) == 0);
+  arenas_remove(&a);
+}
+
 static void test_arena_inputs_that_do_not_hold_their_message_fail(void) {
   static const struct {
     int slot;
@@ -468,7 +494,27 @@ static void test_init_failure_without_a_class_is_a_run_failure(void) {
                     "\"reason\":\"on_init failed\"}\n") == 0);
 }
 
+/* The API gives Channel names as C strings. A name with a NUL byte would
+ * arrive truncated, so the client refuses the init line (issue #463). */
+static void test_a_channel_name_with_a_nul_byte_is_refused_at_init(void) {
+  const char *lines =
+      "{\"op\":\"init\",\"name\":\"p\",\"protocol\":1,\"channels\":{"
+      "\"y\\u0000z\":{\"schema\":\"S\",\"direction\":\"out\"}},"
+      "\"schemas\":{}}\n" SHUTDOWN;
+  /* A `fail` without `failure: run` is a Manifest error. */
+  const char *expected =
+      "{\"op\":\"fail\",\"reason\":\"channel 'y' has a NUL byte in its "
+      "name; the Step client gives Channel names as C strings\"}\n";
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  if (strcmp(out, expected) != 0) fprintf(stderr, "answered:\n%s", out);
+  CHECK(strcmp(out, expected) == 0);
+  CHECK(seen.channel_count == 0);
+}
+
 int main(void) {
+  test_a_channel_name_with_a_nul_byte_is_refused_at_init();
   test_base64_round_trips_each_group_length();
   test_unknown_keys_are_skipped();
   test_escaped_strings_decode_and_encode_again();
@@ -476,6 +522,7 @@ int main(void) {
   test_malformed_lines_end_the_loop_without_output();
   test_arena_slots_stride_by_the_padded_capacity();
   test_protocol_one_writes_no_slot_index();
+  test_protocol_one_uses_only_slot_zero_of_a_multislot_arena();
   test_arena_inputs_that_do_not_hold_their_message_fail();
   test_an_arena_file_shorter_than_its_slots_fails_init();
   test_publish_on_an_input_arena_fails_the_step();

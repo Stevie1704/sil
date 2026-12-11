@@ -11,8 +11,12 @@
  * `ready` with protocol 2 when the `init` offers 2, else with protocol 1.
  * The participant does not see the transport. An Arena input has the same
  * `data` and `size` as an inline one. `sil_step_publish` fills the Arena
- * slots first, then falls back to inline. A stale or over-capacity Arena input answers the
- * Step with `fail` (a Run failure).
+ * slots first (only slot 0 under protocol 1), then falls back to inline. A
+ * stale or over-capacity Arena input answers the Step with `fail` (a Run
+ * failure).
+ *
+ * The client gives Channel names as C strings. Thus it answers an `init`
+ * line with a NUL byte in a Channel name with `fail` (a Manifest error).
  *
  * Link the static library `sil_step_client`. The client writes only protocol
  * lines to its output stream. Write logs and debug output to stderr.
