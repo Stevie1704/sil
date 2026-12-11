@@ -854,9 +854,16 @@ int sil_step_run(FILE *in, FILE *out, const sil_step_callbacks *callbacks) {
   return result == DONE ? 0 : 1;
 }
 
+/* The output slots of `a` in one Step. Under protocol 1 an `out` item has
+ * no `shm_slot`, which means slot 0, so only slot 0 is usable. */
+static uint64_t output_slots(const sil_step_client *client, const arena *a) {
+  return client->protocol >= STEP_PROTOCOL_INDEXED_SLOTS ? a->slots : 1;
+}
+
 /* Write one output into the next free slot of `a` and append the rest of
- * its `out` item. The first `slots` Messages of a Channel in a Step use the
- * slots in order; `shm_slot` goes on the wire only under protocol 2. */
+ * its `out` item. The first output_slots() Messages of a Channel in a Step
+ * use the slots in order; `shm_slot` goes on the wire only under
+ * protocol 2. */
 static int publish_to_arena(sil_step_client *client, arena *a,
                             const void *data, size_t size) {
   if (size > a->capacity) {
@@ -896,7 +903,7 @@ int sil_step_publish(sil_step_client *client, const char *channel,
   size_t before = b->len;
   bool failed = (client->output_count && buffer_puts(b, ",")) ||
                 buffer_puts(b, "{\"ch\":") || buffer_json_string(b, channel);
-  if (!failed && a != NULL && a->next_slot < a->slots) {
+  if (!failed && a != NULL && a->next_slot < output_slots(client, a)) {
     failed = publish_to_arena(client, a, data, size) != 0;
   } else {
     failed = failed || buffer_puts(b, ",\"data\":\"") ||

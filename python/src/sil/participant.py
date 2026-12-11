@@ -125,8 +125,9 @@ class _StepCodec:
     """Step-scoped transport seam for the Python endpoint.
 
     Inputs are decoded in their received order, which is already global
-    Publish order. Outputs fill the Arena's declared slots per Channel and use
-    the inline representation for excess Messages; the local indices make slot
+    Publish order. Outputs fill the Arena's declared slots per Channel (only
+    slot 0 under protocol 1) and use the inline representation for excess
+    Messages; the local indices make slot
     allocation reset naturally for the next Step without a caller-visible
     ``begin_step`` operation.
     """
@@ -162,6 +163,10 @@ class _StepCodec:
             )
         return inputs
 
+    def _output_slots(self, channel: str) -> int:
+        """Without indexed slots an output names slot 0 only."""
+        return self._arenas[channel].slots if self._indexed_slots else 1
+
     def encode_outputs(self, outputs) -> list[dict]:
         """Encode all outputs for one step, preserving their order."""
         encoded = []
@@ -170,7 +175,7 @@ class _StepCodec:
             raw = self._types_by_channel[channel].pack(**fields)
             item = {"ch": channel}
             slot = next_slot_by_channel.get(channel, 0)
-            if channel in self._arenas and slot < self._arenas[channel].slots:
+            if channel in self._arenas and slot < self._output_slots(channel):
                 next_slot_by_channel[channel] = slot + 1
                 self._arena.encode(
                     item, channel, raw, slot, self._indexed_slots

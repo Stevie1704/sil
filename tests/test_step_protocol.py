@@ -92,6 +92,27 @@ class TestPythonStepCodec:
             for arena in arenas.values():
                 arena.close()
 
+    def test_protocol_one_uses_only_slot_zero_of_a_multislot_arena(
+        self, tmp_path
+    ):
+        """Without `shm_slot` an output names slot 0 (#463)."""
+        types = schema.load(ARRAY_SCHEMAS)
+        message_type = types["big.Payload"]
+        stride = struct.calcsize("<QQ") + message_type.size
+        path = tmp_path / "payload.arena"
+        path.write_bytes(b"\0" * (2 * stride))
+        arena = _Arena(str(path), message_type.size, 2)
+        codec = _StepCodec({"payload": message_type}, {"payload": arena})
+        try:
+            encoded = codec.encode_outputs(
+                [("payload", payload(1)), ("payload", payload(2))]
+            )
+        finally:
+            arena.close()
+        assert ["shm_seq" in item for item in encoded] == [True, False]
+        assert "shm_slot" not in encoded[0]
+        assert path.read_bytes()[stride:] == b"\0" * stride
+
     def test_mixed_channels_honour_each_message_representation(self, tmp_path):
         codec, arenas, _ = _python_codec(tmp_path, ("left",))
         try:
