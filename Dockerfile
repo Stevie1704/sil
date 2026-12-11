@@ -41,12 +41,16 @@ COPY include include
 COPY kernel kernel
 COPY shim shim
 COPY source_scope source_scope
+COPY step_client step_client
 COPY tests tests
 COPY tools tools
 COPY cmake cmake
 COPY python python
 COPY container container
 
+# The first target list is what the runtime image copies. The Step client is
+# only a development artifact of the native archive: the second build puts
+# libsil_step_client.a in the prefix, and the runtime stage does not copy it.
 RUN version="${SIL_VERSION:-$(python tools/release.py project-version --root /src)}" \
     && python tools/release.py stamp-python --root /src --output-dir /release-python \
       --version "${version}" --source-revision "${SIL_SOURCE_REVISION}" \
@@ -54,6 +58,7 @@ RUN version="${SIL_VERSION:-$(python tools/release.py project-version --root /sr
       -DSIL_SOURCE_REPOSITORY="${SIL_SOURCE_REPOSITORY}" \
       -DSIL_SOURCE_REVISION="${SIL_SOURCE_REVISION}" \
     && cmake --build /build --target sil-run sil-run-diagnostics sil-diagnostics-launcher sil_clock_shim sil_source_scope -j2 \
+    && cmake --build /build --target sil_step_client -j2 \
     && cmake --install /build --prefix /opt/sil/native
 
 RUN python -m pip install --no-cache-dir \

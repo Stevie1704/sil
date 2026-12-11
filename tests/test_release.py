@@ -179,8 +179,10 @@ def test_native_archive_refuses_an_unknown_architecture(
     "include/sil/source_scope.h",
     "lib/libsil_source_scope.so",
     "lib/libsil_source_scope.so.1",
+    "include/sil/step_client.h",
+    "lib/libsil_step_client.a",
 ])
-def test_native_release_rejects_missing_source_scope_artifacts(
+def test_native_release_rejects_missing_development_artifacts(
     tmp_path: Path, native_prefix: Path, missing: str,
 ):
     complete = tmp_path / "complete.tar.gz"
