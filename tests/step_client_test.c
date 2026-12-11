@@ -468,7 +468,27 @@ static void test_init_failure_without_a_class_is_a_run_failure(void) {
                     "\"reason\":\"on_init failed\"}\n") == 0);
 }
 
+/* The API gives Channel names as C strings. A name with a NUL byte would
+ * arrive truncated, so the client refuses the init line (issue #463). */
+static void test_a_channel_name_with_a_nul_byte_is_refused_at_init(void) {
+  const char *lines =
+      "{\"op\":\"init\",\"name\":\"p\",\"protocol\":1,\"channels\":{"
+      "\"y\\u0000z\":{\"schema\":\"S\",\"direction\":\"out\"}},"
+      "\"schemas\":{}}\n" SHUTDOWN;
+  /* A `fail` without `failure: run` is a Manifest error. */
+  const char *expected =
+      "{\"op\":\"fail\",\"reason\":\"channel 'y' has a NUL byte in its "
+      "name; the Step client gives Channel names as C strings\"}\n";
+  struct seen seen = {0};
+  char out[512];
+  CHECK(run_lines(lines, &seen, out, sizeof out) == 0);
+  if (strcmp(out, expected) != 0) fprintf(stderr, "answered:\n%s", out);
+  CHECK(strcmp(out, expected) == 0);
+  CHECK(seen.channel_count == 0);
+}
+
 int main(void) {
+  test_a_channel_name_with_a_nul_byte_is_refused_at_init();
   test_base64_round_trips_each_group_length();
   test_unknown_keys_are_skipped();
   test_escaped_strings_decode_and_encode_again();

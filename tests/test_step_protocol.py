@@ -545,6 +545,24 @@ class TestInitializationFailure:
         assert proc.returncode == 1, proc.stderr
         assert "the participant's own initialization failed" in proc.stderr
 
+    def test_the_c_client_refuses_a_channel_name_with_a_nul_byte(
+        self, run_sil, tmp_path
+    ):
+        """The C API gives names as C strings, so it cannot carry this name
+        without truncation (#463). The Python client can."""
+        m = Manifest(duration_ns=10_000_000)
+        m.add_schemas(ARRAY_SCHEMAS)
+        m.add_channel("payload\0suffix", schema="big.Payload")
+        m.add_process(
+            "source",
+            command=_participant_command("c", "array_source"),
+            step_period_ns=10_000_000,
+            publishes=["payload\0suffix"],
+        )
+        proc = run_sil(m.write(tmp_path / "nul.json").path)
+        assert proc.returncode == 2, proc.stderr
+        assert "has a NUL byte in its name" in proc.stderr
+
 
 FRAMING_FAULT = ROOT / "tests" / "participants" / "framing_fault.py"
 FRAMING_PERIOD_NS = 10_000_000
