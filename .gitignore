@@ -8,6 +8,9 @@ __pycache__/
 .serena/
 .factory-proof.*
 .sil-run-*/
+# Written by examples/step-client/manifest.py.
+/examples/step-client/heartbeat
+/examples/step-client/heartbeat_messages.h
 /proofs/heaptrack-shim/evidence/
 /proofs/heaptrack-shim/evidence-failure/
 /proofs/heaptrack-shim/evidence-review/

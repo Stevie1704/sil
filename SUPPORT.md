@@ -50,7 +50,7 @@ What follows:
   is a violation. The Recordings do not hold the payloads, so the check cannot
   show how they differ. A Channel with record mode `off` is not in the
   comparison. `sil check` names both kinds of Channel in its report
-  ([docs/running.md](docs/running.md#record-modes-and-the-determinism-check)).
+  ([docs/channels.md](docs/channels.md#record-modes-and-the-determinism-check)).
 - The guarantee assumes Participants that take time only from Virtual time.
   The Clock shim answers the documented clock reads and sleeps of a Process
   participant with `shim=True`, and nothing more. It does not cover Native
@@ -77,9 +77,9 @@ writes. A failed Recording write or close is a Run failure (exit `1`).
 identity: the runner omits its input and Recording digests, and keeps the
 Manifest hash, path and file checks, and Replay verification. SiL does not
 verify the identities of the platform. Schema version 1 records keep their
-meaning. The [schema and the migration](docs/running.md#provenance-side-car)
+meaning. The [schema and the migration](docs/provenance.md#provenance-side-car)
 are in the Run documentation, with a
-[runnable platform example](docs/running.md#managed-platform-example).
+[runnable platform example](docs/provenance.md#managed-platform-example).
 
 The Manifest hash is the SHA-256 of the exact Manifest file bytes. It identifies
 the configuration, not the files that the Manifest names. Replay verification is
@@ -92,7 +92,7 @@ A failed Run (exit `1` or `2`) also writes a failure report next to its
 Recording: `<recording>.failure.json`. It names the failure category, the
 Participant, its exit status or signal, the virtual time and index of its last
 Step, and the last lines of its stderr
-([docs/running.md](docs/running.md#failure-report)). A successful Run writes
+([docs/failure-report.md](docs/failure-report.md#failure-report)). A successful Run writes
 none.
 
 ## Supported machine classes
@@ -170,6 +170,7 @@ not run, with the reason in the table.
 
 | Feature | Reason | On Linux arm64 |
 | --- | --- | --- |
+| FMI 2.0 Importer | FMI 2.0 has no platform name for Linux arm64 ([binary directories](docs/fmi.md#binary-directories-per-machine-class)). | Refuses with a Manifest error; use FMI 3.0 with `binaries/aarch64-linux/`. |
 | Source scopes (`sil/profile_scopes.py`) | The scope code is qualified on x86-64/glibc only (#320). | Refuses with `source scopes need Linux x86-64/glibc`. |
 | CPU profile (`sil profile --collector cpu`, perf) | perf is qualified on x86-64 only (#319). A perf check on arm64 (#407) failed its source-line and inlined-frame tests. | Refuses with `the cpu collector needs Linux x86-64`. |
 | Function tracing (`proofs/function-tracing`) | The proof uses XRay, which is x86-64 only. | The proof refuses a non-x86-64 host. |
@@ -207,18 +208,18 @@ carries it.
 | Native participant C ABI | [include/sil/participant.h](include/sil/participant.h), plus `arena.h` and `clock_region.h` | `SIL_ABI_VERSION 1` |
 | Manifest document | the `sil.manifest` builder and the kernel validator | as validated by the shipped release |
 | Step protocol | [docs/step-protocol.md](docs/step-protocol.md) | protocol 2, protocol 1 still accepted |
-| Recording contract | MCAP, uncompressed, virtual timestamps only, Manifest hash embedded; a Recording converted by `sil recording csv` embeds the source and mapping digests instead, because no Manifest produced it. Each Channel's record mode: a `full` Channel has no Channel metadata and stores each payload; a `digest` Channel has the Channel metadata `sil_record: digest` and `sil_schema: <Manifest Schema>`, the Schema `sil.Sha256Digest` (one `u8[32]` field `sha256`) and one 32-byte SHA-256 of the payload per Message; an `off` Channel has `sil_record: off`, its Manifest Schema and no Messages. A reader identifies the mode from `sil_record` only ([docs/running.md](docs/running.md#record-modes)) | as written by the shipped release |
+| Recording contract | MCAP, uncompressed, virtual timestamps only, Manifest hash embedded; a Recording converted by `sil recording csv` embeds the source and mapping digests instead, because no Manifest produced it. Each Channel's record mode: a `full` Channel has no Channel metadata and stores each payload; a `digest` Channel has the Channel metadata `sil_record: digest` and `sil_schema: <Manifest Schema>`, the Schema `sil.Sha256Digest` (one `u8[32]` field `sha256`) and one 32-byte SHA-256 of the payload per Message; an `off` Channel has `sil_record: off`, its Manifest Schema and no Messages. A reader identifies the mode from `sil_record` only ([docs/channels.md](docs/channels.md#record-modes)) | as written by the shipped release |
 | Runner command line | `sil-run` (also started as `sil run`), `sil-run --version`, `sil-run --build-info`, and the exit codes `0` ok, `1` run or test failure, `2` Manifest error, `3` determinism violation | as shipped |
 | Diagnostics runner | `sil-run-diagnostics`: the `sil-run` command line plus `--diagnostics-out PATH` (default `<recording>.diagnostics.json`), the same exit codes, and `2` when the report path exists or is another artifact of the Run ([decision](docs/adr/0004-opt-in-run-diagnostics-runner.md)) | as shipped |
-| Diagnostics command line | `sil run MANIFEST --diagnostics`, `--diagnostics-out PATH` and `--html PATH`: the `sil-run` options, a new report path checked before the Run, and the exit codes of [docs/running.md](docs/running.md#measure-a-run). The stdout summary text is not covered. | as shipped |
+| Diagnostics command line | `sil run MANIFEST --diagnostics`, `--diagnostics-out PATH` and `--html PATH`: the `sil-run` options, a new report path checked before the Run, and the exit codes of [docs/measuring.md](docs/measuring.md#measure-a-run). The stdout summary text is not covered. | as shipped |
 | Diagnostics launcher | `sil-diagnostics-launcher [--status-fd N] [--environment-fd M] RUNNER [ARG...]`: runs the runner as its child, with the environment of descriptor M when given, forwards SIGINT, SIGTERM and SIGHUP, and ends with the runner's exit code or signal; exit `2` usage, `1` fork or wait failure, `127` runner not executable ([contract](docs/diagnostics-report.md#launcher)) | as shipped |
 | Profile command line | `sil profile MANIFEST --out DIR --collector cpu` or `heap`, `sil profile render DIR/profile.json` (including offline Activation selections and explicit optional diagnostics), and `sil profile diff BASE/profile.json NEW/profile.json` (including paired optional benchmark inputs), with the options, output rules and exit codes of [docs/profile-report.md](docs/profile-report.md#command). The stdout summary text and the HTML layout are not covered. | as shipped |
 | Profile report | the members, statuses, reasons and null reasons of `sil_profile_report` in `DIR/profile.json`, and the normalized files `sil_profile_cpu_samples`, `sil_profile_activation_correlation`, `sil_profile_heap_allocations` ([docs/profile-report.md](docs/profile-report.md)). Measured values, sample counts and the cost of profiling are not covered. | `sil_profile_report` 1 |
-| Benchmark command line | `sil benchmark MANIFEST --out DIR` with `--repeats N`, `--warmup N`, `--no-recording`, `--html PATH` and the guard options of `sil run`: serial fresh Runs, a new `--out` checked before the first Run, the per-Run directory layout and the exit codes of [docs/running.md](docs/running.md#benchmark-repeated-runs). The stdout summary text is not covered. | as shipped |
-| HTML report | `sil diagnostics render INPUT.json --html OUTPUT.html` and `--html` of `sil run` and `sil benchmark`: one offline page from a saved report, a new output path, and the exit codes of [docs/running.md](docs/running.md#html-reports). The page layout and text are not covered. | as shipped |
+| Benchmark command line | `sil benchmark MANIFEST --out DIR` with `--repeats N`, `--warmup N`, `--no-recording`, `--html PATH` and the guard options of `sil run`: serial fresh Runs, a new `--out` checked before the first Run, the per-Run directory layout and the exit codes of [docs/measuring.md](docs/measuring.md#benchmark-repeated-runs). The stdout summary text is not covered. | as shipped |
+| HTML report | `sil diagnostics render INPUT.json --html OUTPUT.html` and `--html` of `sil run` and `sil benchmark`: one offline page from a saved report, a new output path, and the exit codes of [docs/measuring.md](docs/measuring.md#html-reports). The page layout and text are not covered. | as shipped |
 | Run diagnostics report | the members, units, null reasons and timing scopes of `sil_run_diagnostics` ([docs/diagnostics-report.md](docs/diagnostics-report.md)). Measured values, and the cost of measuring them, are not covered. | `sil_run_diagnostics` 1 |
 | Benchmark report | the members, metrics, statistics policy and null reasons of `sil_benchmark_report` in `DIR/summary.json` ([docs/diagnostics-report.md](docs/diagnostics-report.md#benchmark-report-sil_benchmark_report-v1)). Measured values are not covered. | `sil_benchmark_report` 1 |
-| Failure report | `<recording>.failure.json` of a failed Run: its fields and `category` values ([docs/running.md](docs/running.md#failure-report)). The `message` and `stderr_tail` text is not covered. | `schema_version` 1 |
+| Failure report | `<recording>.failure.json` of a failed Run: its fields and `category` values ([docs/failure-report.md](docs/failure-report.md#failure-report)). The `message` and `stderr_tail` text is not covered. | `schema_version` 1 |
 | Bounded Recording queries | `sil recording query` and `sil.recording_query` (`RecordingQuery`, `Predicate`, `QueryError`, `render`): field projection, numeric summaries, scalar predicates, source and query identity, evidence locators and completion reports ([contract](docs/recording-queries.md)); exit codes `0` complete, `2` refused, `3` incomplete, `4` limited output after a complete scan. No continuation in v1. Error text and measured resource costs are not covered. | `sil_recording_query` 1, Python API at package version |
 | FMI import profiles | [docs/fmi.md](docs/fmi.md): FMI 3.0 co-simulation, and the FMI 2.0 co-simulation profile (scalar `Real`, `Integer` and `Boolean`, OSMP binary variables as bounded byte payloads, `binaries/linux64`). The Importer selects the `binaries/` directory of the host: [per machine class](docs/fmi.md#binary-directories-per-machine-class) | as shipped |
 | Native schema-generation tool | installed `silschema` command (`bin/silschema`, shipped together with `bin/_sil_schema_types.py`) and its generated-header contract | as shipped |

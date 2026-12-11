@@ -213,7 +213,9 @@ installation. The supported acceptance platform is Linux x86-64.
 
 `sil bundle matrix` runs several sealed bundles as one CI job. It orchestrates
 independent Runs on one host. It does not step one Run in parallel, and it
-is not a distributed farm or a benchmark.
+is not a distributed farm or a benchmark. [Regression bundles in CI](ci.md)
+shows one GitHub Actions job that prepares, seals and runs a matrix in the
+pinned runtime image.
 
 ```sh
 sil bundle matrix cases.json -o matrix [--jobs N] [--fail-fast]

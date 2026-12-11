@@ -15,11 +15,17 @@ agent.
 | --- | --- |
 | Understand the execution model | [How SiL works](how-sil-works.md) |
 | Select how a system under test joins a Run | [Choose an integration](integrations.md) |
+| Get from an installed SiL to a passing `sil check` for a Native library, a C/C++ vECU or an FMU | [First Run](first-run.md) |
 | Onboard a system under test as a coding agent | [Agent guide](agent-guide.md) |
 | Get adapters, bindings and preparation scripts without a checkout | [Installed examples](examples.md) |
 | Run the ACC example or install a staged release | [Examples and installation](getting-started.md) |
-| Configure Run guards, the Clock shim, and Channel Transport | [Running simulations](running.md) |
-| Measure a Run, benchmark repeated Runs, and read their HTML reports | [Measure a Run](running.md#measure-a-run), [what the measurements mean](running.md#what-the-measurements-mean), [report contracts](diagnostics-report.md) |
+| Know the Run contract and its exit codes, validate a Manifest, start a Participant, or read a Recording | [Running simulations](running.md) |
+| Record provenance and verify Run inputs | [Provenance side-car](provenance.md) |
+| Read the report of a failed Run | [Failure report](failure-report.md) |
+| Find a Process participant command, stop its descendants, or run an opaque vECU with the Clock shim | [Process participants](process-participants.md) |
+| Use shared-memory Channel Transport, record modes, or bounded subscriber routes | [Channels](channels.md) |
+| Measure a Run, benchmark repeated Runs, and read their HTML reports | [Measuring Runs](measuring.md), [what the measurements mean](measuring.md#what-the-measurements-mean), [report contracts](diagnostics-report.md) |
+| Profile CPU time or allocations of a Run | [Profile a Run](profiling.md), [profile report contract](profile-report.md) |
 | Import and inspect an FMU, bind variables, or connect network terminals | [FMI importer](fmi.md) |
 | Convert CSV data and replay it into an FMU | [Recorded input and FMU replay](recorded-input.md) |
 | Couple FMUs through Channels or replace one with replay | [Coupling and substituting FMUs](fmu-coupling.md) |
@@ -31,6 +37,7 @@ agent.
 | Open a Recording in an external viewer such as Foxglove, or play it to Foxglove's playback controls | [Visualization export and served playback](visualization.md) |
 | Compare outputs against a reference trajectory | [Comparisons](comparison.md) |
 | Seal and run regression cases and matrices | [Regression bundles](regression-bundles.md) |
+| Run a sealed regression matrix in GitHub Actions with the pinned image | [Regression bundles in CI](ci.md) |
 | Run one Manifest in a Linux container | [Container deployment](container.md) |
 | Find acceptance evidence and maintained models | [Acceptance proofs](acceptance.md) |
 | Understand routing measurements and memory costs | [Performance](performance.md), [routing baseline](bench/routing-baseline.md), [large-message baseline](bench/large-message-routing-baseline.md), [diagnostics overhead](bench/diagnostics-overhead.md), [record mode digest](bench/record-mode-digest.md), [provenance qualification](bench/provenance-qualification.md), [ADAS execution cost](../proofs/adas-cost/README.md) |
@@ -62,6 +69,8 @@ agent.
   status when an older design statement differs. The
   [live observation and Run control](adr/0005-live-observation-and-run-control.md)
   ADR is accepted: it defers live mode and records its contract. The
+  [SHA-256 backend](adr/0006-sha256-backend-static-openssl.md) ADR links
+  OpenSSL EVP statically for kernel hashing (#325). The
   [source-owned Native scopes](adr/0007-source-owned-native-scope-observer.md)
   ADR accepts the [source-scope contract](proposals/native-source-scopes.md)
   (#360), and it is implemented (#371, #372, #373).

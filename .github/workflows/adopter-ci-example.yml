@@ -1,0 +1,115 @@
+name: adopter-ci-example
+
+# Runs the published adopter CI example (docs/ci.md, examples/ci) end to end
+# with a runtime image built from this checkout (issue #446). A deliberate
+# optional case with a wrong lock digest shows that junit.xml reports an
+# error while the matrix still passes. A second job runs the published job
+# as adopters copy it: with the released image that it pins by digest.
+
+on:
+  pull_request:
+    paths:
+      - 'examples/ci/**'
+      - 'examples/bundle/**'
+      - 'examples/library/**'
+      - 'examples/fmu-replay/**'
+      - 'python/src/sil/example_files.py'
+      - 'python/src/sil/bundle*.py'
+      - 'python/src/sil/matrix.py'
+      - 'Dockerfile'
+      - 'container/**'
+      - 'tools/check_matrix_junit.py'
+      - '.github/workflows/adopter-ci-example.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adopter-ci-example-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  example:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    env:
+      SIL_IMAGE: sil-runtime:adopter-ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build the runtime image from this checkout
+        run: |
+          docker build --target runtime --tag "$SIL_IMAGE" \
+            --build-arg SIL_VERSION="$(python3 tools/release.py project-version)" \
+            --build-arg SIL_SOURCE_REVISION="$GITHUB_SHA" .
+
+      - name: Build, prepare and seal the bundles in the image
+        run: examples/ci/sil-ci.sh prepare "$SIL_IMAGE" "$RUNNER_TEMP/bundles"
+
+      - name: Add an optional case with a wrong lock digest
+        run: |
+          jq '.cases += [{"name": "wrong-lock", "bundle": "library",
+                          "expect_lock": "0000000000000000000000000000000000000000000000000000000000000000",
+                          "timeout_s": 300, "required": false}]' \
+            "$RUNNER_TEMP/bundles/cases.json" > "$RUNNER_TEMP/bundles/cases-with-control.json"
+
+      - name: Run the regression matrix
+        run: >
+          examples/ci/sil-ci.sh matrix "$SIL_IMAGE"
+          "$RUNNER_TEMP/bundles/cases-with-control.json" build/matrix
+
+      - name: Check the JUnit result of each case
+        run: >
+          python3 tools/check_matrix_junit.py build/matrix/junit.xml
+          library=pass fmu-replay=pass wrong-lock=error
+
+      - name: Keep the matrix results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adopter-ci-matrix
+          path: |
+            build/matrix/junit.xml
+            build/matrix/summary.json
+            build/matrix/logs/
+
+  published:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # The published job is the one source of the pinned image reference.
+      - name: Read the pinned runtime image of the published job
+        run: |
+          image="$(sed -n 's/^ *SIL_IMAGE: *//p' examples/ci/github-actions.yml)"
+          [[ "$image" =~ ^ghcr\.io/stevie1704/sil@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "no pinned SIL_IMAGE in examples/ci/github-actions.yml" >&2; exit 1; }
+          echo "SIL_IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Pull the pinned runtime image
+        run: docker pull "$SIL_IMAGE"
+
+      - name: Build, prepare and seal the bundles in the image
+        run: examples/ci/sil-ci.sh prepare "$SIL_IMAGE" "$RUNNER_TEMP/bundles"
+
+      - name: Run the regression matrix
+        run: >
+          examples/ci/sil-ci.sh matrix "$SIL_IMAGE"
+          "$RUNNER_TEMP/bundles/cases.json" build/matrix
+
+      - name: Check the JUnit result of each case
+        run: >
+          python3 tools/check_matrix_junit.py build/matrix/junit.xml
+          library=pass fmu-replay=pass
+
+      - name: Keep the matrix results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: adopter-ci-published-matrix
+          path: |
+            build/matrix/junit.xml
+            build/matrix/summary.json
+            build/matrix/logs/

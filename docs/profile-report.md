@@ -49,7 +49,7 @@ sil profile MANIFEST --out DIR --collector heap (--runner | --participant NAME)
 | `--out DIR` | required | The profile directory. It must not exist; its parent must exist. |
 | `--collector` | required | `cpu` or `heap`. |
 | `-o`, `--no-recording`, `--provenance` | `DIR/run.mcap` | As `sil run`. A relative path resolves against the current directory. With `--no-recording` the provenance record is `DIR/run.provenance.json`; a failure report is `out.mcap.failure.json` in the current directory, as with `sil run`. |
-| `--provenance-mode` | `full` | As `sil run` ([provenance mode](running.md#provenance-mode)). It controls the runner only. See [Provenance mode and profile integrity](#provenance-mode-and-profile-integrity). |
+| `--provenance-mode` | `full` | As `sil run` ([provenance mode](provenance.md#provenance-mode)). It controls the runner only. See [Provenance mode and profile integrity](#provenance-mode-and-profile-integrity). |
 | the four guards | as `sil run` | Passed to the runner unchanged and recorded. |
 | `--frequency-hz` | 999 | perf sampling frequency (`-F`). |
 | `--stack-bytes` | 8192 | User stack bytes that perf copies per sample for DWARF unwinding. |
@@ -1054,7 +1054,7 @@ selection; the static graphs, tables and explicit remainders remain available.
 
 The keyboard reaches every control. The tree nodes are `<details>` elements
 (Tab, then Enter). The filters are native form controls. The tables sort
-and filter as in the [diagnostics report](running.md#html-reports). The page
+and filter as in the [diagnostics report](measuring.md#html-reports). The page
 follows the light or dark system theme; the Theme button overrides it.
 
 **Content.** The page holds names, paths, identities, counts and weights of

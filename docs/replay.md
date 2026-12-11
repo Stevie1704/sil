@@ -147,7 +147,7 @@ Channel that the source Run declared with record mode `digest` or `off`,
 because the Recording holds no payload of it: a Manifest error, exit `2`.
 `sil manifest validate` reports the same Problem before the Run. Record a
 Channel that you will replay with `full`, the default. See
-[record modes](running.md#record-modes).
+[record modes](channels.md#record-modes).
 
 ## Replay a long Recording
 

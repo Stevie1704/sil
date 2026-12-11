@@ -179,8 +179,10 @@ def test_native_archive_refuses_an_unknown_architecture(
     "include/sil/source_scope.h",
     "lib/libsil_source_scope.so",
     "lib/libsil_source_scope.so.1",
+    "include/sil/step_client.h",
+    "lib/libsil_step_client.a",
 ])
-def test_native_release_rejects_missing_source_scope_artifacts(
+def test_native_release_rejects_missing_development_artifacts(
     tmp_path: Path, native_prefix: Path, missing: str,
 ):
     complete = tmp_path / "complete.tar.gz"
@@ -302,7 +304,7 @@ def docs(tmp_path: Path) -> Path:
 def test_stamp_python_packages_every_doc_listed_as_a_topic(docs: Path):
     topics = json.loads((docs / "topics.json").read_text())
     assert {"agent-guide", "step-protocol", "glossary", "support",
-            "examples", "recording-queries"} <= set(topics)
+            "examples", "recording-queries", "ci"} <= set(topics)
     assert all(summary for summary in topics.values())
     assert {path.stem for path in docs.glob("*.md")} == set(topics)
     assert (docs / "step-protocol.md").read_text().startswith("# Step protocol\n")
@@ -315,11 +317,13 @@ def test_stamped_docs_link_each_other_and_the_release_for_the_rest(docs: Path):
             in support)
     running = (docs / "running.md").read_text()
     assert "](step-protocol.md)" in running
-    # The diagnostics report contract ships with the commands that write it.
-    assert "](diagnostics-report.md)" in running
-    # So does the profile report contract of `sil profile`.
-    assert "](profile-report.md" in running
     assert f"](https://github.com/Stevie1704/sil/blob/v{VERSION}/README.md)" in running
+    # The task pages split from running.md (#447) ship with it.
+    assert "](measuring.md)" in running
+    # The diagnostics report contract ships with the commands that write it.
+    assert "](diagnostics-report.md)" in (docs / "measuring.md").read_text()
+    # So does the profile report contract of `sil profile`.
+    assert "](profile-report.md" in (docs / "profiling.md").read_text()
     library = (docs / "library.md").read_text()
     assert "](../_examples/library/)" in library
 

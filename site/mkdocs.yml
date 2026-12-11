@@ -67,6 +67,7 @@ nav:
   - Getting started:
       - How SiL works: docs/how-sil-works.md
       - Examples and installation: docs/getting-started.md
+      - First Run: docs/first-run.md
       - Agent guide: docs/agent-guide.md
       - Installed examples: docs/examples.md
       - Support statement: SUPPORT.md
@@ -78,11 +79,18 @@ nav:
       - Shared-library participants: docs/library.md
       - Native ADAS reference application: docs/adas-reference.md
       - Running simulations: docs/running.md
+      - Provenance side-car: docs/provenance.md
+      - Failure report: docs/failure-report.md
+      - Process participants: docs/process-participants.md
+      - Channels: docs/channels.md
+      - Measuring Runs: docs/measuring.md
+      - Profile a Run: docs/profiling.md
       - Replay: docs/replay.md
       - Bounded Recording queries: docs/recording-queries.md
       - Visualization: docs/visualization.md
       - Comparisons: docs/comparison.md
       - Regression bundles: docs/regression-bundles.md
+      - Regression bundles in CI: docs/ci.md
       - Container deployment: docs/container.md
   - Reference:
       - Documentation index: docs/README.md

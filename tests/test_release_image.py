@@ -354,3 +354,33 @@ def test_a_pull_request_runs_the_release_builds_when_it_changes_an_installed_fil
     uncovered = [source for source in sources
                  if not release_trigger_covers(source, patterns)]
     assert uncovered == []
+
+
+def build_stage() -> str:
+    text = (ROOT / "Dockerfile").read_text()
+    return text.split(" AS build\n", 1)[1].split(" AS runtime\n", 1)[0]
+
+
+def test_a_pull_request_runs_the_release_builds_when_it_changes_a_copied_source():
+    copied = re.findall(r"^COPY (?!--)(.+) \S+$", build_stage(), flags=re.MULTILINE)
+    sources = [token for line in copied for token in line.split()]
+    assert "step_client" in sources
+    patterns = release_trigger_paths()
+    # docs/, tests/ and tools/ are release inputs only in part: a pattern
+    # inside the directory is enough here, the tests above check the parts.
+    uncovered = [source for source in sources
+                 if not release_trigger_covers(source, patterns)
+                 and not any(pattern.startswith(source + "/") for pattern in patterns)]
+    assert uncovered == []
+
+
+def test_the_native_prefix_has_the_step_client_but_the_runtime_image_does_not():
+    builds = re.findall(r"cmake --build /build --target ([^\\\n]+?) -j",
+                        build_stage())
+    # The runner targets that the runtime image copies are one build; the
+    # development archive adds the Step client in a build of its own.
+    assert len(builds) == 2
+    assert "sil_step_client" not in builds[0].split()
+    assert builds[1].split() == ["sil_step_client"]
+    runtime = (ROOT / "Dockerfile").read_text().split(" AS runtime\n", 1)[1]
+    assert "step_client" not in runtime

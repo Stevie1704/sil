@@ -329,6 +329,27 @@ if(TARGET sil_source_scope)
   endforeach()
 endif()
 
+# --- Step client (#444) ---
+# Line handling without a Run, and C Process participants that mirror the
+# Python fixtures of the same names in tests/participants/.
+if(TARGET sil_step_client)
+  add_executable(sil_step_client_test step_client_test.c)
+  add_test(NAME sil_step_client COMMAND sil_step_client_test
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  set(STEP_CLIENT_FIXTURES sil_step_client_test)
+  foreach(fixture array_source burst_array_source multi_channel_burst_source
+      array_echo reject_at_init protocol_fault)
+    add_executable(step_client_${fixture}
+      fixtures/participants/step_client_${fixture}.c)
+    list(APPEND STEP_CLIENT_FIXTURES step_client_${fixture})
+  endforeach()
+  foreach(target ${STEP_CLIENT_FIXTURES})
+    target_link_libraries(${target} PRIVATE sil_step_client)
+    set_target_properties(${target} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  endforeach()
+endif()
+
 # The Activation observation writer (#316) bounds its storage and drops
 # records on a write failure; both are pinned on a pipe, without a Run.
 add_executable(sil_observation_log_test

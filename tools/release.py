@@ -99,11 +99,30 @@ PACKAGED_DOCS = {
                     "start here: onboard a system under test with SiL, step by step"),
     "getting-started": ("docs/getting-started.md",
                         "run the ACC example or install a staged release"),
+    "first-run": ("docs/first-run.md",
+                  "the shortest path to a passing sil check for a Native "
+                  "library, a C/C++ vECU or an FMU"),
     "examples": ("docs/examples.md",
                  "copy installed adapters, bindings and preparation examples"),
     "running": ("docs/running.md",
-                "configure Run guards, the Clock shim, and Channel Transport; "
-                "measure and benchmark Runs"),
+                "the Run contract and exit codes, Manifest validation, "
+                "Participant scaffolds, Recording reading"),
+    "provenance": ("docs/provenance.md",
+                   "the provenance side-car of a Run and the managed-platform "
+                   "example"),
+    "failure-report": ("docs/failure-report.md",
+                       "the failure report of a failed Run"),
+    "process-participants": ("docs/process-participants.md",
+                             "Process participant command and descendants, "
+                             "the Clock shim"),
+    "channels": ("docs/channels.md",
+                 "shared-memory Channel Transport, record modes, bounded "
+                 "subscriber routes"),
+    "measuring": ("docs/measuring.md",
+                  "measure and benchmark Runs, HTML reports, what the "
+                  "measurements mean"),
+    "profiling": ("docs/profiling.md",
+                  "sil profile: profile a Run, source scopes, profiling tools"),
     "diagnostics-report": ("docs/diagnostics-report.md",
                            "the Run diagnostics and benchmark report contracts"),
     "profile-report": ("docs/profile-report.md",
@@ -131,6 +150,8 @@ PACKAGED_DOCS = {
                       "as Foxglove"),
     "regression-bundles": ("docs/regression-bundles.md",
                            "seal and run regression cases and matrices"),
+    "ci": ("docs/ci.md",
+           "run a sealed regression matrix in GitHub Actions with the pinned image"),
     "container": ("docs/container.md", "run one Manifest in a Linux container"),
     "glossary": ("GLOSSARY.md", "the domain terms SiL uses"),
     "support": ("SUPPORT.md",
@@ -149,6 +170,7 @@ PACKAGED_EXAMPLES = {
     "compare": "comparison contract and reference trajectory",
     "adas-reference": "Native and Process adapters, maneuvers and FMU sources",
     "managed-platform": "one Run with external provenance and an execution record",
+    "step-client": "a C Process participant on the Step client",
 }
 # Include source inputs only; local builds and Python caches are not examples.
 EXAMPLE_SUFFIXES = {".py", ".c", ".h", ".csv", ".json", ".xml", ".sh", ".txt"}
@@ -392,8 +414,10 @@ REQUIRED_NATIVE_PATHS = (
     "include/sil/clock_region.h",
     "include/sil/participant.h",
     "include/sil/source_scope.h",
+    "include/sil/step_client.h",
     "lib/libsil_source_scope.so",
     "lib/libsil_source_scope.so.1",
+    "lib/libsil_step_client.a",
     "share/licenses/sil/LICENSE",
     "share/licenses/sil/NOTICE",
     "share/licenses/sil/THIRD-PARTY-NOTICES.md",

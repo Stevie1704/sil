@@ -87,6 +87,10 @@ Check the packaged example in a temporary directory:
 )
 ```
 
+To bring your own system under test, follow its path in
+[First Run](docs/first-run.md). It has a path for a Native library, a C or
+C++ vECU and an FMU, each from installation to a passing `sil check`.
+
 In your project directory, run `sil skill install` to give your coding agent
 the installed version's guide and commands. Use `sil docs agent-guide` to
 read the guide yourself.
@@ -131,8 +135,11 @@ provides the adapters, bindings and preparation inputs without a checkout.
 
 See [examples and installation](docs/getting-started.md) for the ACC example
 and staged installation, or [container deployment](docs/container.md) to run
-one Manifest in a Linux container. Detailed [Run behavior and guards](docs/running.md)
-cover exit codes, response deadlines, the Clock shim, and Transport.
+one Manifest in a Linux container. [Running simulations](docs/running.md)
+gives the exit codes. [Failure report](docs/failure-report.md) covers
+response deadlines,
+[Process participants](docs/process-participants.md#virtual-clock-shim-for-opaque-posix-vecus)
+covers the Clock shim, and [Channels](docs/channels.md) covers Transport.
 
 ## Architecture and layout
 

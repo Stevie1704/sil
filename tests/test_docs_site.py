@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -99,3 +100,104 @@ def test_a_code_block_keeps_its_text(tmp_path: Path):
 
     assert (out / "docs" / "fmi.md").read_text() == (
         f"{sample}[ABI]({BLOB}/include/a.h)\n")
+
+
+# Links that GitHub renders with anchors: every anchor must name a heading.
+LINKING_PAGES = [*sorted((ROOT / "docs").rglob("*.md")),
+                 ROOT / "README.md", ROOT / "SUPPORT.md", ROOT / "DESIGN.md"]
+FENCE = re.compile(r"^\s*(```|~~~)")
+# An inline link `[x](page.md#a)` or `[x](page.md#a "title")`, and a
+# reference definition `[x]: page.md#a "title"`. MkDocs renders all of them.
+INLINE_ANCHOR_LINK = re.compile(
+    r"\]\(\s*<?([^)\s#:<>]*\.md)?#([^)\s>]+)>?(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)")
+REFERENCE_ANCHOR_LINK = re.compile(
+    r"^ {0,3}\[[^\]]+\]:\s*<?([^\s#:<>]*\.md)?#([^\s>]+)>?")
+
+# Every heading anchor of `running.md` at 6dfcee8 (origin/main before the
+# split, #447). Release notes and external bookmarks keep them, so they stay
+# valid after the split.
+OLD_RUNNING_ANCHORS = [
+    "benchmark-repeated-runs", "bounded-subscriber-routes", "cost",
+    "declare-a-record-mode", "failure-report",
+    "how-a-recording-stores-each-mode", "html-reports",
+    "managed-platform-example", "measure-a-run",
+    "migrate-from-schema-version-1",
+    "platform-responsibility-in-external-mode", "process-participant-command",
+    "process-participant-descendants", "profile-a-run", "profiling-tools",
+    "provenance-mode", "provenance-side-car", "reading-a-recording",
+    "record-modes", "record-modes-and-the-determinism-check",
+    "recording-digest", "run-contract", "running-simulations",
+    "schema-version-2", "shared-memory-channel-transport", "source-scopes",
+    "start-a-participant", "thread-creation-diagnostics",
+    "validate-a-manifest", "virtual-clock-shim-for-opaque-posix-vecus",
+    "what-each-tool-does-with-a-digest-or-off-channel",
+    "what-the-measurements-mean",
+]
+
+
+def _anchor_links(line: str) -> list[tuple[str, str]]:
+    """The (target, anchor) pairs of the anchor links in one prose line."""
+    return (INLINE_ANCHOR_LINK.findall(line)
+            + REFERENCE_ANCHOR_LINK.findall(line))
+
+
+def _prose_lines(path: Path) -> list[str]:
+    """The lines of `path` outside fenced code blocks."""
+    lines, fenced = [], False
+    for line in path.read_text().splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced:
+            lines.append(line)
+    return lines
+
+
+def _anchors(path: Path) -> set[str]:
+    """The heading anchors of `path`, as GitHub or MkDocs make them."""
+    anchors: set[str] = set()
+    seen: tuple[dict[str, int], dict[str, int]] = ({}, {})
+    for line in _prose_lines(path):
+        heading = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if not heading:
+            continue
+        text = re.sub(r"[^\w\- ]", "", heading.group(1).lower()).strip()
+        # GitHub keeps each space as a hyphen; MkDocs merges hyphen runs.
+        for counts, slug in zip(seen, (text.replace(" ", "-"),
+                                       re.sub(r"[-\s]+", "-", text))):
+            n = counts.get(slug, 0)
+            counts[slug] = n + 1
+            anchors.add(f"{slug}-{n}" if n else slug)
+    return anchors
+
+
+def test_every_anchor_link_names_a_heading_of_its_target():
+    broken = []
+    for page in LINKING_PAGES:
+        for line in _prose_lines(page):
+            for target, anchor in _anchor_links(line):
+                file = (page.parent / target).resolve() if target else page
+                if not file.is_file() or anchor not in _anchors(file):
+                    broken.append(f"{page.relative_to(ROOT)}: {target}#{anchor}")
+    assert broken == []
+
+
+@pytest.mark.parametrize("line, links", [
+    ("[a](x.md#one)", [("x.md", "one")]),
+    ("[a](#one)", [("", "one")]),
+    ('[a](x.md#one "Title")', [("x.md", "one")]),
+    ("[a](x.md#one 'Title')", [("x.md", "one")]),
+    ("[a](x.md#one (Title))", [("x.md", "one")]),
+    ("[a](<x.md#one>)", [("x.md", "one")]),
+    ("[a]: x.md#one", [("x.md", "one")]),
+    ('[a]: x.md#one "Title"', [("x.md", "one")]),
+    ("   [a]: <#one>", [("", "one")]),
+    ("[a](https://example.com/x.md#one)", []),
+    ("[a](x.md)", []),
+])
+def test_the_matcher_finds_every_rendered_anchor_link(line, links):
+    assert _anchor_links(line) == links
+
+
+@pytest.mark.parametrize("anchor", OLD_RUNNING_ANCHORS)
+def test_an_old_running_anchor_still_resolves(anchor: str):
+    assert anchor in _anchors(ROOT / "docs" / "running.md")

@@ -5,6 +5,31 @@ kernel and a process participant. Each line is one JSON object, and the child
 must keep stdout reserved for protocol lines. The participant-facing API does
 not expose the selected transport.
 
+## Step client for C and C++
+
+Two child endpoints implement this protocol. A Python participant uses
+`sil.participant.run`. A C or C++ participant links the Step client: the
+header `include/sil/step_client.h` and the static library
+`libsil_step_client.a` of the native archive. Both endpoints pass the same
+conformance cases, and the same Manifest shape gives the same Recording with
+each endpoint. The client writes the protocol lines, base64 and `fail`
+classes. The participant gives an `on_init` and an `on_step` callback and
+gets raw payload bytes. The client does not decode Schema fields: copy the
+bytes into the struct that `silschema` generates. A C++ program includes the
+header directly; it declares `extern "C"`. The client carries inline and
+Arena-backed (`transport: "shm"`) Channels with protocol 1 and 2 (see
+[Shared-memory payloads](#shared-memory-payloads)). The example is
+`examples/step-client/` (`sil examples`).
+
+The client answers `ready` with protocol 2 when the `init` line offers 2,
+else with protocol 1. It maps each Arena at `init`. If a mapping fails, the
+client answers `fail` with a Run failure (exit 1). The client is for
+correctness and integration effort. It is not a transport
+optimization and it claims no performance figure. It answers the "ship or
+document" side question of
+[#125](https://github.com/Stevie1704/sil/issues/125); the measurement gate
+of #125 does not change.
+
 ## Line shapes
 
 The kernel starts a participant with:
@@ -413,7 +438,10 @@ Releases up to v0.3.2 set `shm_capacity` to the Schema `byte_size` and
 documented the storage as Schema-sized. A protocol-2 child that computes the
 stride from the Schema `byte_size` therefore finds slot 1 and later at the
 wrong offset when the `byte_size` is not a multiple of 8. A child that strides
-by `16 + shm_capacity` reads both layouts correctly.
+by `16 + shm_capacity` reads both layouts correctly. A C or C++ child that
+links the [Step client](#step-client-for-c-and-c) does not compute the
+stride: the client maps the Arenas and uses `shm_capacity` as given. This is
+the supported way to prevent the stride error.
 
 The kernel owns the arena file. It creates and maps the file before it spawns
 the child, so `shm_path` is valid from the `init` line onward, and it unlinks
