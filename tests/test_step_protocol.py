@@ -1,6 +1,7 @@
 """Conformance cases for the C++ and Python step transport codecs."""
 
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -501,6 +502,10 @@ class TestCppStepCodec:
     def test_malformed_arena_output_is_a_runtime_failure(
         self, run_sil, tmp_path, mode, diagnostic, client
     ):
+        """The Arena path is under TMPDIR. A quote in it is escaped on the
+        init line, and the fixture must decode it (#463)."""
+        arena_dir = tmp_path / 'arena"dir'
+        arena_dir.mkdir()
         m = Manifest(duration_ns=10_000_000)
         m.add_schemas(ARRAY_SCHEMAS)
         m.add_channel("payload", schema="big.Payload", transport="shm")
@@ -510,7 +515,8 @@ class TestCppStepCodec:
             step_period_ns=10_000_000,
             publishes=["payload"],
         )
-        proc = run_sil(m.write(tmp_path / f"{mode}.json").path)
+        proc = run_sil(m.write(tmp_path / f"{mode}.json").path,
+                       env={**os.environ, "TMPDIR": str(arena_dir)})
         assert proc.returncode == 1
         assert diagnostic in proc.stderr
 
