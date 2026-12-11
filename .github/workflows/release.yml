@@ -261,7 +261,7 @@ jobs:
           sil check acc.json
 
       - name: Preserve the verified downloadable artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle-${{ steps.version.outputs.version }}
           path: dist
@@ -356,7 +356,7 @@ jobs:
           sil check acc.json
 
       - name: Preserve the verified arm64 archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-aarch64-${{ needs.verify.outputs.version }}
           path: dist/${{ env.AARCH64_ARCHIVE }}
@@ -512,7 +512,7 @@ jobs:
 
       - name: Preserve the platform image digest
         if: env.PUBLISH == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-digest-${{ matrix.arch }}
           path: image-digest
