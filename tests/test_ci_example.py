@@ -24,12 +24,13 @@ def test_the_page_shows_the_example_job_unchanged():
     assert yaml_blocks(PAGE.read_text()) == [EXAMPLE.read_text()]
 
 
-def _junit(tmp_path: Path, statuses: dict[str, str]) -> Path:
+def _junit(tmp_path: Path, statuses: dict[str, str] | list[tuple[str, str]]) -> Path:
     """The junit.xml that `sil bundle matrix` writes for these case statuses."""
+    cases = statuses.items() if isinstance(statuses, dict) else statuses
     results = [{"name": name, "status": status, "reason": "" if status == "pass" else "x",
                 "required": status == "pass", "observations": {"duration_s": 1.0},
                 "evidence": None, "log": None}
-               for name, status in statuses.items()]
+               for name, status in cases]
     write_junit(tmp_path, results)
     return tmp_path / "junit.xml"
 
@@ -62,6 +63,13 @@ def test_the_junit_check_refuses_an_unexpected_case(tmp_path: Path):
     proc = _check(junit, "library=pass")
     assert proc.returncode == 1
     assert proc.stderr.splitlines() == ["extra: expected no testcase, got error"]
+
+
+def test_the_junit_check_refuses_a_repeated_case_that_hides_a_failure(tmp_path: Path):
+    junit = _junit(tmp_path, [("library", "behavioral-failure"), ("library", "pass")])
+    proc = _check(junit, "library=pass")
+    assert proc.returncode == 1
+    assert proc.stderr.splitlines() == ["library: more than one testcase"]
 
 
 def test_the_junit_check_refuses_a_missing_or_malformed_file(tmp_path: Path):
