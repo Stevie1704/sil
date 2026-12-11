@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from conftest import ROOT
+from workflow_text import workflow_jobs
 
 from sil.matrix import write_junit
 
@@ -97,6 +98,23 @@ def test_the_repository_workflow_runs_the_published_script():
     assert "examples/ci/sil-ci.sh prepare " in workflow
     assert "examples/ci/sil-ci.sh matrix " in workflow
     assert "- 'examples/ci/**'" in workflow
+
+
+def test_the_repository_workflow_runs_when_an_example_that_the_script_builds_changes():
+    workflow = (ROOT / ".github" / "workflows" / "adopter-ci-example.yml").read_text()
+    for path in ("examples/library/**", "examples/fmu-replay/**"):
+        assert f"- '{path}'" in workflow
+
+
+def test_the_repository_workflow_runs_the_published_job_with_its_pinned_image():
+    published = workflow_jobs("adopter-ci-example.yml")["published"]
+    # The example file is the one source of the digest.
+    assert not re.search(r"[0-9a-f]{64}", published)
+    assert "examples/ci/github-actions.yml" in published
+    assert 'docker pull "$SIL_IMAGE"' in published
+    assert 'examples/ci/sil-ci.sh prepare "$SIL_IMAGE"' in published
+    assert 'examples/ci/sil-ci.sh matrix "$SIL_IMAGE"' in published
+    assert "library=pass fmu-replay=pass\n" in published
 
 
 def _tool_dir(tmp_path: Path, nproc: str | None) -> Path:
