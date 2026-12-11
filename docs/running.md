@@ -174,6 +174,10 @@ This section moved to [Provenance side-car](provenance.md#provenance-side-car).
 
 This section moved to [Provenance mode](provenance.md#provenance-mode).
 
+### Schema version 2
+
+This section moved to [Schema version 2](provenance.md#schema-version-2).
+
 ### Recording digest
 
 This section moved to [Recording digest](provenance.md#recording-digest).
@@ -181,6 +185,10 @@ This section moved to [Recording digest](provenance.md#recording-digest).
 ### Migrate from schema version 1
 
 This section moved to [Migrate from schema version 1](provenance.md#migrate-from-schema-version-1).
+
+### Platform responsibility in external mode
+
+This section moved to [Platform responsibility in external mode](provenance.md#platform-responsibility-in-external-mode).
 
 ### Managed-platform example
 
@@ -222,9 +230,17 @@ This section moved to [Profile a Run](profiling.md#profile-a-run).
 
 This section moved to [Source scopes](profiling.md#source-scopes).
 
+### Profiling tools
+
+This section moved to [Profiling tools](profiling.md#profiling-tools).
+
 ## Virtual clock shim for opaque POSIX vECUs
 
 This section moved to [Virtual clock shim for opaque POSIX vECUs](process-participants.md#virtual-clock-shim-for-opaque-posix-vecus).
+
+### Thread creation diagnostics
+
+This section moved to [Thread creation diagnostics](process-participants.md#thread-creation-diagnostics).
 
 ## Shared-memory channel transport
 
@@ -234,9 +250,25 @@ This section moved to [Shared-memory channel transport](channels.md#shared-memor
 
 This section moved to [Record modes](channels.md#record-modes).
 
+### Declare a record mode
+
+This section moved to [Declare a record mode](channels.md#declare-a-record-mode).
+
+### How a Recording stores each mode
+
+This section moved to [How a Recording stores each mode](channels.md#how-a-recording-stores-each-mode).
+
+### What each tool does with a digest or off Channel
+
+This section moved to [What each tool does with a digest or off Channel](channels.md#what-each-tool-does-with-a-digest-or-off-channel).
+
 ### Record modes and the determinism check
 
 This section moved to [Record modes and the determinism check](channels.md#record-modes-and-the-determinism-check).
+
+### Cost
+
+This section moved to [Cost](channels.md#cost).
 
 ## Bounded subscriber routes
 
