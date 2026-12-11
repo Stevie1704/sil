@@ -170,17 +170,32 @@ class TestPythonStepCodec:
 # Python one in tests/participants/, the C one (on the Step client, #444) in
 # tests/fixtures/participants/step_client_*.c.
 CLIENTS = ("python", "c")
+# The endpoint that SIL_STEP_CLIENT selects at Run time, with one command.
+SELECTED = "selected"
+PARTICIPANTS = ROOT / "tests" / "participants"
 
 
 def _participant_command(client, fixture, *args):
     """The command of one fixture participant on the `client` endpoint."""
+    script = str(PARTICIPANTS / f"{fixture}.py")
+    binary = str(BUILD_DIR / f"step_client_{fixture}")
     if client == "python":
-        return [
-            sys.executable,
-            str(ROOT / "tests" / "participants" / f"{fixture}.py"),
-            *args,
-        ]
-    return [str(BUILD_DIR / f"step_client_{fixture}"), *args]
+        return [sys.executable, script, *args]
+    if client == SELECTED:
+        return [sys.executable, str(PARTICIPANTS / "step_client_select.py"),
+                binary, script, *args]
+    return [binary, *args]
+
+
+def _run_each_client(run_sil, manifest_path, tmp_path):
+    """Run one unchanged Manifest on each endpoint; the Recording bytes."""
+    recordings = {}
+    for client in CLIENTS:
+        proc = run_sil(manifest_path, tmp_path / f"{client}.mcap",
+                       env={**os.environ, "SIL_STEP_CLIENT": client})
+        assert proc.returncode == 0, proc.stderr
+        recordings[client] = proc.mcap_path
+    return recordings
 
 
 def _cpp_manifest(*, transport, source, sink=None, client="python"):
@@ -272,62 +287,44 @@ class TestCppStepCodec:
         """The C client is a second endpoint, not a second behavior (#444).
 
         On `shm` the burst and mixed shapes use both Arena slots and the
-        inline fallback in each direction (#445)."""
-        recordings = {}
-        for client in CLIENTS:
-            if shape == "mixed":
-                manifest = _mixed_manifest(left_transport=transport, client=client)
-            else:
-                manifest = _cpp_manifest(
-                    transport=transport,
-                    source="array_source" if shape == "single" else "burst_array_source",
-                    sink="array_echo",
-                    client=client,
-                )
-            proc = run_sil(manifest.write(tmp_path / f"{shape}-{client}.json").path)
-            assert proc.returncode == 0, proc.stderr
-            assert _recorded_message_ids(proc.mcap_path, "mirror") == mirror_ids
-            recordings[client] = (
-                read_mcap(proc.mcap_path)[0]["manifest_hash"],
-                proc.mcap_path.read_bytes(),
+        inline fallback in each direction (#445). One unchanged Manifest
+        gives the same Recording bytes on both endpoints (#463)."""
+        if shape == "mixed":
+            manifest = _mixed_manifest(left_transport=transport, client=SELECTED)
+        else:
+            manifest = _cpp_manifest(
+                transport=transport,
+                source="array_source" if shape == "single" else "burst_array_source",
+                sink="array_echo",
+                client=SELECTED,
             )
-        # The commands differ, so the Manifest hashes differ. All other bytes
-        # of the two Recordings are equal.
-        python_hash, python_bytes = recordings["python"]
-        c_hash, c_bytes = recordings["c"]
-        assert python_hash != c_hash
-        assert python_bytes.replace(python_hash.encode(), c_hash.encode()) == c_bytes
+        recordings = _run_each_client(
+            run_sil, manifest.write(tmp_path / f"{shape}.json").path, tmp_path
+        )
+        assert _recorded_message_ids(recordings["c"], "mirror") == mirror_ids
+        assert recordings["python"].read_bytes() == recordings["c"].read_bytes()
 
     def test_c_client_carries_a_legacy_manifest_without_slots(
         self, run_sil, tmp_path
     ):
         """A legacy Manifest offers protocol 1 and one slot; a burst then
         uses slot 0 and the inline fallback (#445)."""
-        recordings = {}
-        for client in CLIENTS:
-            manifest = _cpp_manifest(
-                transport="shm", source="burst_array_source", sink="array_echo",
-                client=client,
-            )
-            document = manifest.to_doc()
-            for channel in document["channels"].values():
-                del channel["slots"]
-            path = tmp_path / f"legacy-{client}.json"
-            path.write_text(
-                json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
-            )
+        manifest = _cpp_manifest(
+            transport="shm", source="burst_array_source", sink="array_echo",
+            client=SELECTED,
+        )
+        document = manifest.to_doc()
+        for channel in document["channels"].values():
+            del channel["slots"]
+        path = tmp_path / "legacy.json"
+        path.write_text(
+            json.dumps(document, sort_keys=True, separators=(",", ":")) + "\n"
+        )
 
-            proc = run_sil(path)
+        recordings = _run_each_client(run_sil, path, tmp_path)
 
-            assert proc.returncode == 0, proc.stderr
-            assert _recorded_message_ids(proc.mcap_path, "mirror") == [0, 1, 2, 3]
-            recordings[client] = (
-                read_mcap(proc.mcap_path)[0]["manifest_hash"],
-                proc.mcap_path.read_bytes(),
-            )
-        python_hash, python_bytes = recordings["python"]
-        c_hash, c_bytes = recordings["c"]
-        assert python_bytes.replace(python_hash.encode(), c_hash.encode()) == c_bytes
+        assert _recorded_message_ids(recordings["c"], "mirror") == [0, 1, 2, 3]
+        assert recordings["python"].read_bytes() == recordings["c"].read_bytes()
 
     def test_legacy_manifest_without_slots_offers_protocol_one(
         self, run_sil, tmp_path
@@ -439,12 +436,17 @@ class TestCppStepCodec:
     def test_cpp_input_wire_uses_declared_slots_then_inline_fallback(
         self, run_sil, tmp_path, client
     ):
-        """Protocol 2 uses both declared slots without changing Publish order."""
+        """Protocol 2 uses both declared slots without changing Publish order.
+
+        Both sides are the `client` endpoint: the receiver negotiates the
+        wire, and a tap logs it (#463). The `mirror` ids show that the
+        receiver read each slot."""
         log_path = tmp_path / "protocol-v2.json"
         m = Manifest(duration_ns=90_000_000)
         m.add_schemas(ARRAY_SCHEMAS)
         m.add_channel("left", schema="big.Payload", transport="shm")
         m.add_channel("right", schema="big.Payload")
+        m.add_channel("mirror", schema="big.Payload")
         m.add_process(
             "source",
             command=_participant_command(client, "multi_channel_burst_source"),
@@ -455,20 +457,24 @@ class TestCppStepCodec:
             "probe",
             command=[
                 sys.executable,
-                str(ROOT / "tests" / "participants" / "protocol_probe.py"),
+                str(PARTICIPANTS / "wire_tap.py"),
                 str(log_path),
-                "echo",
+                *_participant_command(client, "array_echo"),
             ],
             step_period_ns=30_000_000,
             subscribes=[
                 SubscriberRoute("left", capacity=COMPAT_ROUTE_CAPACITY),
                 SubscriberRoute("right", capacity=COMPAT_ROUTE_CAPACITY),
             ],
+            publishes=["mirror"],
         )
 
         proc = run_sil(m.write(tmp_path / "wire-v2.json").path)
 
         assert proc.returncode == 0, proc.stderr
+        mirror_ids = _recorded_message_ids(proc.mcap_path, "mirror")
+        assert len(mirror_ids) >= 12
+        assert mirror_ids == list(range(len(mirror_ids)))
         steps = json.loads(log_path.read_text())
         populated_steps = [step["in"] for step in steps if step["in"]]
         assert populated_steps
