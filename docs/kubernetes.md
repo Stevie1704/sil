@@ -16,40 +16,67 @@ Storage and HTTPS.
 
 | Component | Does | Does not |
 | --- | --- | --- |
-| Platform service (can run in another cluster) | Finds the inputs in its catalog. Writes the Manifest and the input list with the SHA-256 of each file. Starts the Job. Reads the outcome from the result store. | Mount files into the Job. A volume belongs to one cluster. |
-| `fetch` init container | Copies each input from storage into `/workspace`. Checks each SHA-256. | Change an input. |
-| `run` init container (SiL image) | Runs `sil-run` on local files. Writes the exit code to a file. | Use the network, or hold storage credentials. |
-| `upload` container | Writes the output digests, uploads the outputs, and exits with the exit code of the Run. | Overwrite an existing result. |
+| Platform service (can run in another cluster) | Finds the inputs in its catalog. Writes the input list with the SHA-256 of each file, the Manifest included. Starts the Job. Reads the outcome from the result record. Decides about retries of a failed Run. | Mount files into the Job. A volume belongs to one cluster. |
+| `fetch` init container | Copies each input from storage into `/workspace/in`. Checks each SHA-256. | Change an input. |
+| `run` init container (SiL image, or an image derived from it) | Runs `sil-run` on local files. Writes the exit code to a file. | Write to `/workspace/in`. |
+| `upload` container | Writes the output digests, uploads the outputs of this attempt, and publishes the result record last. | Overwrite a published result. |
 
-The Run is the same Run as on a workstation. The same Manifest and the same
-input bytes give byte-identical Recordings
-([Run contract](running.md#run-contract)).
+## Trust model
+
+This guide assumes that the Participants are trusted code of the adopter,
+for example the vECUs under test. The layout below stops an accidental write
+to the inputs. It is not a sandbox. If Participants are not trusted, read
+[Credentials](#credentials) and put the Run into a pod that has no storage
+identity.
+
+## Determinism
+
+SiL gives bit-identical Recordings for the same artifacts on the same
+machine class ([SUPPORT.md](../SUPPORT.md)):
+
+- **Same artifacts:** the same `sil-run`, Participant binaries, Manifest bytes
+  and dependency versions. The image digest pins `sil-run`, the dependencies
+  and the Participants that you put into a derived image. The input SHA-256
+  values pin the fetched files.
+- **Same machine class:** the same OS, CPU architecture and libc. Pin the
+  platform digest of the image, not the index digest
+  ([Container deployment](container.md)), and select nodes with
+  `kubernetes.io/arch`.
+
+Wall-clock limits are not deterministic. A Participant that misses
+`--participant-timeout-ms` on a busy node can pass on another node
+([Resources](#resources)).
 
 ## Workspace contract
 
-All containers share one `emptyDir` volume at `/workspace`:
+All containers share one `emptyDir` volume. Each container mounts only the
+parts that it needs:
 
-| Path | Written by | Content |
-| --- | --- | --- |
-| `/workspace/manifest.json` | `fetch` | The Manifest, copied byte for byte. Its hash is the SHA-256 of these bytes. |
-| `/workspace/in/` | `fetch` | The inputs: Recordings, FMU archives, Native libraries, participant files |
-| `/workspace/out/out.mcap` | `run` | The Recording |
-| `/workspace/out/out.mcap.provenance.json` | `run` | The [provenance side-car](provenance.md) |
-| `/workspace/out/out.mcap.failure.json` | `run` | The [failure report](failure-report.md), only after exit `1` or `2` |
-| `/workspace/out/exit-code` | `run` | The exit code of `sil-run` |
-| `/workspace/out/SHA256SUMS` | `upload` | The SHA-256 of each output file |
+| Path | Written by | Mounted in `run` | Content |
+| --- | --- | --- | --- |
+| `/workspace/in/manifest.json` | `fetch` | Read-only | The Manifest, byte for byte. Its hash is the SHA-256 of these bytes. |
+| `/workspace/in/…` | `fetch` | Read-only | Recordings, FMU archives, Native libraries, participant files |
+| `/workspace/out/out.mcap` | `run` | Read-write | The Recording |
+| `/workspace/out/out.mcap.provenance.json` | `run` | Read-write | The [provenance side-car](provenance.md) |
+| `/workspace/out/out.mcap.failure.json` | `run` | Read-write | The [failure report](failure-report.md), only after exit `1` or `2` |
+| `/workspace/out/exit-code` | `run` | Read-write | The exit code of `sil-run` |
+| `/workspace/out/SHA256SUMS` | `upload` | Not mounted | The SHA-256 of each output file |
 
 Rules for the platform service:
 
-- Use paths relative to the Manifest directory, for example
-  `in/lead.mcap`. A relative path resolves against the Manifest directory, so
-  the same Manifest runs in the Job and on a workstation.
+- The Manifest is always one entry of the input list, at `manifest.json`.
+- Use paths relative to the Manifest directory, for example `lead.mcap`. A
+  relative path resolves against the Manifest directory, so the same Manifest
+  runs in the Job and on a workstation.
 - Give the SHA-256 of each Replay Recording as `recording_hash` in the
-  Manifest. The kernel always checks it, also with
+  Manifest. The kernel checks it when the Run starts, also with
   `--provenance-mode external`.
-- Build Native libraries and Process executables for the architecture of
-  the node, or put them into an image that you derive from the SiL image
-  ([Container deployment](container.md)).
+- Put Process executables and Native libraries that are built for the node
+  into an image that you derive from the SiL image
+  ([Container deployment](container.md)). A fetched file has no execute bit,
+  and the image digest then pins these artifacts. A Process participant
+  command that starts an interpreter, such as `python adapter.py`, can use a
+  fetched script.
 - A Replay participant reads only SiL Recordings (`sil_pod` encoding). Cut a
   window with `sil recording window` ([Replay](replay.md)) before the Run.
   Convert other logs before the Run.
@@ -57,24 +84,52 @@ Rules for the platform service:
 ## Input list
 
 The platform service writes one line for each input: the SHA-256, the path
-below `/workspace`, and the rclone source.
+below `/workspace/in`, and the rclone source.
 
 ```text
-3f2a…e1  in/lead.mcap      s3:lake/raw/2026/11/drive-0815.mcap
-9b1c…07  in/EgoMotion.fmu  az:fmus/acc/EgoMotion-1.4.fmu
+5d0e…a4  manifest.json    s3:runs/exec-0001/manifest.json
+3f2a…e1  lead.mcap        s3:lake/raw/2026/11/drive-0815.mcap
+9b1c…07  EgoMotion.fmu    az:fmus/acc/EgoMotion-1.4.fmu
 ```
 
-The service puts the input list and the Manifest into a ConfigMap. A
-ConfigMap holds at most 1 MiB. For a larger Manifest, give the Manifest as one
-more input.
+The service gives the list to the Job in a ConfigMap. A path must be relative
+and must not contain `..`.
+
+## Result layout
+
+Each attempt of the Job uploads below its own pod UID. The `upload` container
+publishes the result record last:
+
+```text
+s3:results/exec-0001/
+  attempts/<pod-uid>/out.mcap
+  attempts/<pod-uid>/out.mcap.provenance.json
+  attempts/<pod-uid>/out.mcap.failure.json     (after exit 1 or 2)
+  attempts/<pod-uid>/exit-code
+  attempts/<pod-uid>/SHA256SUMS
+  result.json
+```
+
+```json
+{"sil_job_result": 1, "attempt": "<pod-uid>", "exit_code": 0,
+ "sha256sums_sha256": "<SHA-256 of attempts/<pod-uid>/SHA256SUMS>"}
+```
+
+`result.json` is the completion signal. Until it exists, the result is not
+complete, also when some attempt files exist. The record names the accepted
+attempt. Its digest binds the record to `SHA256SUMS`, and `SHA256SUMS` binds
+it to each output file. The first attempt that publishes a record wins. A
+later attempt finds the record and ends without a change.
+
+Attempts that do not publish a record stay in the store. Delete them with a
+lifecycle rule on `attempts/`, or with the service after it reads
+`result.json`.
 
 ## Example Job
 
 The example uses three containers in sequence. `run` is an init container, so
-`upload` starts only after the Run ends. `run` always exits `0` and writes
-the Run exit code to a file. So a failed Run still uploads its failure report.
-The `upload` container then exits with the exit code of the Run, and the Job
-status shows the outcome.
+`upload` starts only after the Run ends. `run` always exits `0` and writes the
+Run exit code to a file, so a failed Run still uploads its failure report.
 
 ```yaml
 apiVersion: batch/v1
@@ -85,7 +140,7 @@ spec:
   backoffLimit: 2
   podFailurePolicy:
     rules:
-      # A Run result. The same Run gives the same result, so do not retry.
+      # A Run result. The service decides about a new Run.
       - action: FailJob
         onExitCodes:
           containerName: upload
@@ -96,9 +151,13 @@ spec:
         onPodConditions:
           - type: DisruptionTarget
   template:
+    metadata:
+      annotations:
+        # IRSA: give no credentials to the Run (see Credentials).
+        eks.amazonaws.com/skip-containers: run
     spec:
       restartPolicy: Never
-      serviceAccountName: sil-job        # workload identity for fetch and upload
+      serviceAccountName: sil-job        # storage identity for fetch and upload
       nodeSelector:
         kubernetes.io/arch: amd64        # agrees with the platform digest of the image
       securityContext:
@@ -114,7 +173,7 @@ spec:
             sizeLimit: 20Gi
         - name: request
           configMap:
-            name: sil-run-exec-0001      # manifest.json and inputs.txt
+            name: sil-run-exec-0001      # inputs.txt
       initContainers:
         - name: fetch
           image: rclone/rclone@sha256:<digest>
@@ -126,12 +185,12 @@ spec:
             - |
               set -eu
               mkdir -p /workspace/in /workspace/out
-              cp /request/manifest.json /workspace/manifest.json
               while read -r sha path source; do
-                rclone copyto "$source" "/workspace/$path"
-                echo "$sha  /workspace/$path" | sha256sum -c -
-                chmod a-w "/workspace/$path"
+                case "$path" in /*|*..*) echo "bad path: $path" >&2; exit 64;; esac
+                rclone copyto "$source" "/workspace/in/$path"
+                echo "$sha  /workspace/in/$path" | sha256sum -c -
               done < /request/inputs.txt
+              test -f /workspace/in/manifest.json
           volumeMounts:
             - {name: workspace, mountPath: /workspace}
             - {name: request, mountPath: /request, readOnly: true}
@@ -140,20 +199,21 @@ spec:
           command: ["/bin/sh", "-c"]
           args:
             - |
-              sil-run /workspace/manifest.json \
+              sil-run /workspace/in/manifest.json \
                 -o /workspace/out/out.mcap \
                 --provenance-mode external \
                 --participant-timeout-ms 60000
               echo $? > /workspace/out/exit-code
           resources:
-            requests: {cpu: "2", memory: 4Gi, ephemeral-storage: 1Gi}
-            limits: {cpu: "2", memory: 4Gi}
+            requests: {cpu: "2", memory: 4Gi, ephemeral-storage: 20Gi}
+            limits: {memory: 4Gi}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
           volumeMounts:
-            - {name: workspace, mountPath: /workspace}
+            - {name: workspace, mountPath: /workspace/in, subPath: in, readOnly: true}
+            - {name: workspace, mountPath: /workspace/out, subPath: out}
       containers:
         - name: upload
           image: rclone/rclone@sha256:<digest>
@@ -163,20 +223,35 @@ spec:
           env:
             - name: RESULT
               value: s3:results/exec-0001
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
           command: ["/bin/sh", "-c"]
           args:
             - |
-              cd /workspace/out
-              sha256sum $(ls | grep -v -x -e SHA256SUMS -e exit-code) > SHA256SUMS
-              rclone copy --immutable /workspace/out "$RESULT" || exit 70
-              exit "$(cat exit-code)"
+              # Every failure of this script exits 70, so that the Job
+              # never reads an upload failure as a Run result (1 or 2).
+              fail() { echo "upload failed: $1" >&2; exit 70; }
+              if rclone lsf "$RESULT/result.json" | grep -q .; then
+                echo "result already published" >&2; exit 0
+              fi
+              cd /workspace/out || fail "workspace"
+              code=$(cat exit-code) || fail "no exit code"
+              find . -type f ! -name SHA256SUMS ! -name exit-code | sort \
+                | xargs sha256sum > SHA256SUMS || fail "checksums"
+              rclone copy --immutable . "$RESULT/attempts/$POD_UID" || fail "outputs"
+              sums=$(sha256sum SHA256SUMS) || fail "checksum digest"
+              printf '{"sil_job_result": 1, "attempt": "%s", "exit_code": %s, "sha256sums_sha256": "%s"}\n' \
+                "$POD_UID" "$code" "${sums%% *}" > /tmp/result.json || fail "record"
+              rclone copyto --immutable /tmp/result.json "$RESULT/result.json" || fail "record"
+              exit "$code"
           volumeMounts:
-            - {name: workspace, mountPath: /workspace}
+            - {name: workspace, mountPath: /workspace/out, subPath: out}
 ```
 
 The rclone remotes come from environment variables. With `env_auth`, rclone
-uses the workload identity of the pod (EKS IRSA or Pod Identity, Azure
-Workload Identity). The Job needs no storage secret:
+uses the workload identity of the pod. The Job needs no storage secret:
 
 ```yaml
 apiVersion: v1
@@ -192,48 +267,96 @@ data:
   RCLONE_CONFIG_AZ_ENV_AUTH: "true"
 ```
 
-## Outcome
+## Credentials
 
-The platform service reads the outcome from the result store:
+`serviceAccountName` applies to the whole pod. Not giving the `run` container
+the rclone configuration does not keep credentials away from it. What
+reaches the `run` container depends on the provider:
 
-| Job status | `exit-code` | Meaning | Retry |
-| --- | --- | --- | --- |
-| Complete | `0` | The Run passed. | No |
-| Failed (`PodFailurePolicy`) | `1` | The Run or a Test participant failed. Read `out.mcap.failure.json`. | No. The same inputs give the same result. |
-| Failed (`PodFailurePolicy`) | `2` | Manifest error. No Participant was stepped. Read `out.mcap.failure.json`. | No. Correct the Manifest or the inputs. |
-| Failed (`BackoffLimitExceeded`) | Not uploaded | Fetch or upload failed (exit `70`), or the pod was killed. | Kubernetes retried up to `backoffLimit`. |
+| Provider identity | How the credential reaches a container | Keep it away from `run` |
+| --- | --- | --- |
+| EKS IAM roles for service accounts (IRSA) | A webhook injects a token file and environment variables into each container. | The pod annotation `eks.amazonaws.com/skip-containers: run`, a comma-separated list (example above). |
+| Azure Workload Identity | A webhook adds a token file to each container of a pod with the label `azure.workload.identity/use: "true"`. | The pod annotation `azure.workload.identity/skip-containers: run` (a semicolon-separated list). |
+| EKS Pod Identity | An agent on the node serves credentials, with a token that is injected into the containers. The network of the pod is shared by all its containers. | Not possible for one container. Use a separate pod for the Run. |
+| Node or instance identity | Every container on the node can read it. | Do not give the node access to the stores. |
+
+Verify the result on your cluster: start a pod and look in the `run`
+container for the token file and the `AWS_*` or `AZURE_*` variables.
+
+If the provider cannot keep credentials away from one container, and the
+Participants are not trusted, split the Job. A first pod fetches into a
+volume that the cluster shares, the Run pod has no storage identity, and a
+last pod uploads. That needs a volume that more than one pod can mount, for
+example a `ReadWriteMany` volume.
+
+## Network
+
+`sil-run` does no network I/O. A NetworkPolicy applies to the whole pod, so
+the pod needs egress to the stores for `fetch` and `upload`. A Participant
+can use the network of the pod. If that is not permitted, use the split Job
+from [Credentials](#credentials) with a deny-all egress policy on the Run pod.
+
+## Outcome and retries
+
+The service reads `result.json`. The Job status shows only whether the
+infrastructure worked.
+
+| `exit_code` | Meaning | Job status |
+| --- | --- | --- |
+| `0` | The Run passed. | Complete |
+| `1` | The Run failed. Read `category` in `out.mcap.failure.json`. | Failed (`PodFailurePolicy`) |
+| `2` | Manifest error. No Participant was stepped. | Failed (`PodFailurePolicy`) |
+| No record | Fetch or upload failed, or the pod was killed. A wrong input SHA-256 or a bad input path also fails `fetch`, and each retry fails again. | Failed (`BackoffLimitExceeded`) after the retries of Kubernetes |
+
+The Job does not retry a Run that ended with exit `1` or `2`. The service
+decides, with the `category` of the [failure report](failure-report.md):
+
+| `category` | Same inputs give the same result? | Service action |
+| --- | --- | --- |
+| `participant`, `protocol`, `guard`, `manifest` | Yes | Report the failure. Do not retry. |
+| `exit`, `spawn` | Usually. A signal from outside the Run, such as the out-of-memory killer, is not. | Read `message` and `signal`. Retry only for an outside cause. |
+| `timeout` | No. It depends on wall-clock time and the load of the node. | Retry once. If it repeats, increase the timeout or the CPU. |
+| `interrupted` | No. `sil-run` received a termination signal. | Retry. |
+| `run` | Not always. A full subscriber route is deterministic; a failed system call is not. | Read `message`. Retry only for a system call failure. |
+
+For a retry, start a new Job with a new result prefix.
 
 `sil-run` writes the Manifest hash to its log. The side-car also holds it as
 `manifest_hash`.
 
-## Determinism and provenance
+## Provenance
 
-- **Network.** `sil-run` does no network I/O. A NetworkPolicy applies to the
-  whole pod, so the pod needs egress to the stores for `fetch` and `upload`.
-  Do not give the `run` container storage credentials.
-- **Architecture.** Pin the platform digest of the image, not the index
-  digest. Select nodes of the same architecture with `kubernetes.io/arch`.
-  See [Container deployment](container.md) and [SUPPORT.md](../SUPPORT.md).
-- **Provenance.** With `--provenance-mode external`, SiL hashes no artifact
-  and no output; the side-car shows `omitted`. The platform service owns
-  artifact identity: it binds the input SHA-256 values, the image digest, the
-  Manifest hash and `SHA256SUMS` to its execution record
-  ([platform responsibility](provenance.md#platform-responsibility-in-external-mode)).
-  Use the default `full` mode if SiL must hash them.
-- **Inputs do not change.** `fetch` makes each input read-only. `sil-run` also
-  refuses an output path that is a Replay input.
-- **Results do not change.** `rclone copy --immutable` refuses to change an
-  existing object. Use one result prefix for each execution.
+With `--provenance-mode external`, SiL hashes no artifact and no output; the
+side-car shows `omitted`. The platform service owns artifact identity
+([platform responsibility](provenance.md#platform-responsibility-in-external-mode)).
+It binds these values to its execution record:
+
+- the SHA-256 of each input, the Manifest included, from the input list;
+- the platform digest of the Run image;
+- the Manifest hash from the side-car, which must equal the SHA-256 of
+  `manifest.json`;
+- `result.json`, and through it `SHA256SUMS`.
+
+The `run` container mounts the inputs read-only, so the bytes that the Run
+used are the bytes that `fetch` checked. Use the default `full` mode if SiL
+must hash the artifacts itself.
 
 ## Resources
 
-- `--participant-timeout-ms` is a wall-clock limit. A CPU limit throttles the
-  container, and a throttled Participant can miss its deadline. Then the Run
-  fails with `timeout` in the failure report. Set CPU requests equal to
-  limits, and give the timeout a margin for the slowest node.
-- `ephemeral-storage` and the `emptyDir` `sizeLimit` must hold the inputs,
-  the unpacked FMU archives, and the Recording. Recording size grows with
-  the Duration and the recorded Channels.
-- Every Job downloads its inputs again. If many Jobs use the same large
-  files, put a cache in front of the store, or cut the needed windows before
-  the Jobs.
+- **CPU.** `--participant-timeout-ms` is a wall-clock limit. A CPU limit
+  throttles a container when it uses its limit, also when the request equals
+  the limit, and a throttled Participant can miss its deadline. Use one of
+  these:
+  - No CPU limit, as in the example. The Run can use free CPU of the node.
+  - Guaranteed QoS with whole CPUs and the `static` CPU manager policy of the
+    kubelet, which gives the Run dedicated cores. Guaranteed QoS needs
+    requests equal to limits for CPU and memory in every container of the
+    pod, the init containers included.
+- **Disk.** The `emptyDir` is part of the ephemeral storage of the pod. Set the
+  `ephemeral-storage` request to the `sizeLimit`, so the scheduler places
+  the pod on a node with that space. Size both for the inputs, the unpacked
+  FMU archives and the Recording. Recording size grows with the Duration and
+  the recorded Channels.
+- **Downloads.** Every Job downloads its inputs again. If many Jobs use the
+  same large files, put a cache in front of the store, or cut the needed
+  windows before the Jobs.
