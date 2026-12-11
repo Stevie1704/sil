@@ -119,7 +119,12 @@ matrix() {
     in_image --mount "type=bind,src=$bundles,dst=$MOUNT,readonly" \
         --mount "type=bind,src=$out,dst=/out" --entrypoint sil "$image" \
         bundle matrix "$MOUNT/$(basename "$cases")" -o /out \
-        --jobs "$(getconf _NPROCESSORS_ONLN)"
+        --jobs "$(cpu_count)"
+}
+
+# nproc counts only the CPUs this process may use. macOS has no nproc.
+cpu_count() {
+    nproc 2>/dev/null || getconf _NPROCESSORS_ONLN
 }
 
 [[ $# -ge 1 ]] || usage

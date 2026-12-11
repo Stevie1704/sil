@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -96,3 +97,38 @@ def test_the_repository_workflow_runs_the_published_script():
     assert "examples/ci/sil-ci.sh prepare " in workflow
     assert "examples/ci/sil-ci.sh matrix " in workflow
     assert "- 'examples/ci/**'" in workflow
+
+
+def _tool_dir(tmp_path: Path, nproc: str | None) -> Path:
+    """A PATH with a recording `docker`, the tools sil-ci.sh needs, and maybe `nproc`."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("basename", "dirname", "mkdir", "id", "getconf"):
+        (tools / name).symlink_to(shutil.which(name))
+    (tools / "docker").write_text(f'#!/bin/sh\necho "$@" > {tmp_path}/docker-args\n')
+    (tools / "docker").chmod(0o755)
+    if nproc is not None:
+        (tools / "nproc").write_text(f"#!/bin/sh\necho {nproc}\n")
+        (tools / "nproc").chmod(0o755)
+    return tools
+
+
+def _matrix_jobs(tmp_path: Path, tools: Path) -> str:
+    cases = tmp_path / "bundles" / "cases.json"
+    cases.parent.mkdir()
+    cases.write_text("{}")
+    subprocess.run(["/bin/bash", str(ROOT / "examples" / "ci" / "sil-ci.sh"), "matrix",
+                    "image", str(cases), str(tmp_path / "out")],
+                   env={"PATH": str(tools)}, check=True)
+    args = (tmp_path / "docker-args").read_text().split()
+    return args[args.index("--jobs") + 1]
+
+
+def test_the_matrix_runs_one_job_for_each_cpu_that_the_job_may_use(tmp_path: Path):
+    assert _matrix_jobs(tmp_path, _tool_dir(tmp_path, nproc="3")) == "3"
+
+
+def test_the_matrix_counts_online_cpus_where_there_is_no_nproc(tmp_path: Path):
+    online = subprocess.run(["getconf", "_NPROCESSORS_ONLN"], capture_output=True,
+                            text=True, check=True).stdout.strip()
+    assert _matrix_jobs(tmp_path, _tool_dir(tmp_path, nproc=None)) == online
