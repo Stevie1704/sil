@@ -111,6 +111,37 @@ def test_the_tolerance_is_atol_plus_rtol_times_the_reference(tmp_path):
     assert report["channels"]["c"]["failed"] == 1
 
 
+@pytest.mark.parametrize("actual", [1.5e308, -1.5e308])
+@pytest.mark.parametrize("rtol, verdict", [(1.5, "fail"), (2, "pass"), (3, "pass")])
+def test_opposite_values_need_twice_the_reference_even_on_overflow(
+        tmp_path, actual, rtol, verdict):
+    # Equal magnitudes with opposite signs are exactly two magnitudes apart.
+    document = contract({"c": float_channel(
+        observations={"times_ns": [10]}, fields={"v": {"atol": 0, "rtol": rtol}})})
+    report = run(tmp_path, document, series({10: actual}), series({10: -actual}))
+
+    assert report["verdict"] == verdict
+    assert report["channels"]["c"]["nonfinite"] == 0
+    if verdict == "fail":
+        divergence = report["first_divergence"]
+        assert divergence["kind"] == "value"
+        assert (divergence["channel"], divergence["field"],
+                divergence["observation_ns"]) == ("c", "v", 10)
+
+
+def test_an_overflowing_sum_preserves_the_absolute_tolerance_boundary(tmp_path):
+    # With rtol 1 the reference magnitude cancels, leaving the actual value
+    # exactly at atol at 0 ns and one representable step above it at 10 ns.
+    document = contract({"c": float_channel(
+        observations={"times_ns": [0, 10]}, fields={"v": {"atol": 1e308, "rtol": 1}})})
+    report = run(tmp_path, document,
+                 series({0: 1e308, 10: math.nextafter(1e308, math.inf)}),
+                 series({0: -1.5e308, 10: -1.5e308}))
+
+    assert report["divergences"] == 1
+    assert report["first_divergence"]["observation_ns"] == 10
+
+
 def test_a_non_finite_value_fails_on_either_side(tmp_path):
     report = run(tmp_path, contract({"c": float_channel()}),
                  series({0: math.nan, 10: math.inf, 20: 1.0}),
@@ -151,15 +182,18 @@ def test_an_ignored_field_is_named_and_never_compared(tmp_path):
     assert report["verdict"] == "pass"
 
 
-def test_an_overflowing_error_is_stated_in_strict_json(tmp_path, capsys):
-    report = run(tmp_path, contract({"c": float_channel()}),
-                 series({0: 1e308, 10: 0.0, 20: 0.0}),
-                 series({0: -1e308, 10: 0.0, 20: 0.0}))
+@pytest.mark.parametrize("rtol, allowed", [(0.25, 3.75e307), (1.5, "inf")])
+def test_an_overflowing_error_is_stated_in_strict_json(tmp_path, capsys, rtol, allowed):
+    document = contract({"c": float_channel(
+        observations={"times_ns": [10]}, fields={"v": {"atol": 0, "rtol": rtol}})})
+    run(tmp_path, document, series({10: 1.5e308}), series({10: -1.5e308}))
 
+    assert main([str(tmp_path / "contract.json"), str(tmp_path / "actual.mcap"),
+                 str(tmp_path / "reference.mcap"), "--json"]) == 1
+    report = strict_json(capsys.readouterr().out)
+    assert report["verdict"] == "fail"
     assert report["first_divergence"]["abs_error"] == "inf"
-    main([str(tmp_path / "contract.json"), str(tmp_path / "actual.mcap"),
-          str(tmp_path / "reference.mcap"), "--json"])
-    assert strict_json(capsys.readouterr().out)["verdict"] == "fail"
+    assert report["first_divergence"]["tolerance"]["allowed"] == allowed
 
 
 def test_a_channel_that_compares_no_field_fails_coverage(tmp_path):

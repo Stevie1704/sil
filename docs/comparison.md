@@ -83,8 +83,12 @@ Recording states no other source time), the actual and expected
 values, the tolerance with its allowed error, and the absolute error. For a
 missing or ambiguous Message the field is `null`, and the values are an object
 of the compared fields; an ambiguous side gives a list of times and values.
-The JSON report is strict JSON: a non-finite value is the string `"nan"`,
-`"inf"` or `"-inf"`.
+The JSON report represents non-finite values as the strings `"nan"`,
+`"inf"` or `"-inf"`. For finite inputs, both the absolute error and the
+allowed error can overflow and appear as `"inf"`. In that case the verdict
+uses the exact values of the original floating-point inputs. For example,
+`1.5e308` against `-1.5e308` with `atol` zero fails at `rtol` 1.5 and
+passes at `rtol` 2.
 
 A reference comparison is not a determinism check. It tells whether two
 trajectories agree within a contract, often across two Manifests or two
