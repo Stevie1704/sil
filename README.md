@@ -88,8 +88,12 @@ Check the packaged example in a temporary directory:
 ```
 
 To bring your own system under test, follow its path in
-[First Run](docs/first-run.md). It has a path for a Native library, a C or
-C++ vECU and an FMU, each from installation to a passing `sil check`.
+[First Run](docs/first-run.md). It covers Native libraries, C/C++ vECUs and
+FMUs. The [C/C++ vECU path](docs/first-run.md#process-participant-vecu)
+needs the Step client example from the wheel and the client header and
+static library from the matching native development archive. SiL v0.4.0
+predates those files. If you use v0.4.0, run `sil docs step-protocol` for the
+installed protocol guide or follow First Run's checkout build link.
 
 In your project directory, run `sil skill install` to give your coding agent
 the installed version's guide and commands. Use `sil docs agent-guide` to

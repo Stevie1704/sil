@@ -1,7 +1,7 @@
-"""Generated scheduler regressions: complete ordered Activation traces (#404).
+"""Generated scheduler regressions: complete Publish order (#404, #474).
 
 Each case runs a real Manifest through `sil-run`. The test compares the full
-`(virtual_time_ns, participant, task)` sequence in stored Publish order with
+`(virtual_time_ns, participant, marker)` sequence in stored Publish order with
 the independent oracle in `scheduler_trace.py`. A failure names the case, its
 input schedule, the first differing entry, and the command that reruns it.
 """
@@ -11,30 +11,34 @@ import json
 import pytest
 from conftest import run_manifest
 from scheduler_trace import (
+    DEFAULT_REPLAY,
     FIXED_CASES,
+    REPLAY_TIE,
     RUN_TIMEOUT_S,
     Case,
     NativeParticipant,
     ProcessParticipant,
+    ReplayParticipant,
     Task,
     assert_same_trace,
     corpus,
     expected_trace,
     first_divergence,
-    generated_case,
     observed_trace,
     registration_entries,
     run_case,
     write_manifest,
 )
+from test_replay_bounded import tick, write_recording
 
 CASES = corpus()
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c.case_id for c in CASES])
 def test_runner_trace_matches_the_contract(sil_run, tmp_path, case):
+    expected = expected_trace(case)
     mcap = run_case(sil_run, case, tmp_path)
-    assert_same_trace(case, expected_trace(case), observed_trace(case, mcap))
+    assert_same_trace(case, expected, observed_trace(case, mcap))
 
 
 class TestOracle:
@@ -58,8 +62,34 @@ class TestOracle:
         assert expected_trace(case) == [
             (0, "p", "a"), (2**63, "p", "a"), (2**64 - 2, "p", "b")]
 
+    def test_replay_precedes_minimum_priority_and_opens_its_own_slot(self):
+        assert expected_trace(DEFAULT_REPLAY) == [
+            (0, "zulu", "message-0"), (0, "alpha", "step"),
+            (3, "zulu", "message-1"), (3, "zulu", "message-2"),
+            (5, "alpha", "step"),
+        ]
+
+    def test_explicit_replay_priority_breaks_ties_by_registration(self):
+        assert expected_trace(REPLAY_TIE) == [
+            (0, "alpha", "tick"),
+            (0, "bravo", "message-0"), (0, "bravo", "message-1"),
+            (0, "charlie", "step"), (4, "bravo", "message-2"),
+        ]
+
     def test_generated_corpus_is_reproducible(self):
-        assert generated_case(7) == generated_case(7)
+        assert corpus() == CASES
+
+    def test_generated_cases_mix_both_replay_modes_with_periodic_work(self):
+        mixed = [c for c in CASES if c.case_id.startswith("mixed-replay-")]
+        assert mixed
+        for case in mixed:
+            assert any(isinstance(p, NativeParticipant) for p in case.participants)
+            assert any(isinstance(p, ProcessParticipant) for p in case.participants)
+            replays = [p for p in case.participants if isinstance(p, ReplayParticipant)]
+            assert {p.priority is None for p in replays} == {True, False}
+            for p in replays:
+                assert list(p.times_ns) == sorted(p.times_ns)
+                assert case.duration_ns in p.times_ns
 
     def test_corpus_covers_the_contract_edges(self):
         traces = {c.case_id: expected_trace(c) for c in CASES}
@@ -108,6 +138,34 @@ class TestObservation:
 
 
 class TestDivergenceReport:
+    def test_reports_broken_burst_before_late_replay_marker(self, tmp_path):
+        case = REPLAY_TIE
+        out = write_recording(tmp_path / "late.mcap", [
+            ("trace.alpha", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 0, tick(0, 0)),
+            ("trace.charlie", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 4, tick(0, 1)),
+            ("trace.bravo", "toy.Counter", 4, tick(4, 2)),
+        ])
+        with pytest.raises(AssertionError) as error:
+            assert_same_trace(case, expected_trace(case), observed_trace(case, out))
+        report = str(error.value)
+        assert ("entry 2: expected (0, 'bravo', 'message-1'), "
+                "observed (0, 'charlie', 'step')") in report
+        assert "pytest tests/test_scheduler_trace.py -k 'replay-tie'" in report
+
+    def test_reports_wrong_marker_time_when_it_is_the_first_difference(self, tmp_path):
+        case = REPLAY_TIE
+        out = write_recording(tmp_path / "wrong-time.mcap", [
+            ("trace.alpha", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 0, tick(4, 0)),
+        ])
+        with pytest.raises(AssertionError) as error:
+            assert_same_trace(case, expected_trace(case), observed_trace(case, out))
+        report = str(error.value)
+        assert "entry 1: marker for 4 ns was published at 0 ns" in report
+        assert "pytest tests/test_scheduler_trace.py -k 'replay-tie'" in report
+
     def test_reports_reversed_ties(self):
         expected = [(0, "a", "t"), (0, "b", "t")]
         assert first_divergence(expected, expected[::-1]) == (

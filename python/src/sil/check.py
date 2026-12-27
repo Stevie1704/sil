@@ -39,7 +39,8 @@ MAX_PARTICIPANT_TIMEOUT_MS = 2**63 - 1
 
 
 def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as recording:
+        return hashlib.file_digest(recording, "sha256").hexdigest()
 
 
 def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,
@@ -61,7 +62,7 @@ def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,
                 proc = subprocess.run(
                     [str(runner), str(manifest), "-o", str(mcap_path),
                      *deadline_argument],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, errors="replace",
                 )
             except OSError as error:
                 # A runner that cannot start is an environment problem. Exit

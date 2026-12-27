@@ -38,7 +38,7 @@ line. It does not change the exit code.
 | `manifest` | the Run was rejected before any Participant was stepped (exit `2`) |
 | `spawn` | the runner could not start a Process participant. A call failed in the runner (`pipe`, `fcntl` on macOS, `fork`, `poll`) or in the child before exec (`setpgid`, `fcntl`, `dup2`, `chdir`, `sigaction`, `exec`). The message names the call and its system error, for example `exec failed: No such file or directory` |
 | `protocol` | a Participant broke the Step protocol, for example a wrong `op`, a line that is not JSON, a `ready` line that is not a JSON object, a second response line for one request, or invalid base64 `data` |
-| `timeout` | a Participant missed its response deadline (`--participant-timeout-ms`), or a Process participant did not exit within that bound after `shutdown`. `signal` gives the signal with which the runner ended it |
+| `timeout` | a Process participant exceeded its deadline (`--participant-timeout-ms`) during the wait for `exec`, a request and response exchange, or shutdown. When present, `signal` gives the signal that ended the child |
 | `exit` | a Process participant exited or was killed by a signal before the runner shut it down, or exited non-zero or died on a signal that the runner did not send at shutdown |
 | `guard` | a Participant exceeded a Step-protocol size guard |
 | `participant` | a Participant reported its own failure (`fail`, or a failed test assertion) |
@@ -47,9 +47,12 @@ line. It does not change the exit code.
 
 Compatibility notes:
 
-- A command that cannot be executed was reported as `exit` with status `127`
-  and no Step. Now it is a `spawn` failure that names `exec` and its system
-  error.
+- Provenance preflight rejects an unresolved Process executable as a Manifest
+  error (exit `2`) in both provenance modes. If `exec` fails after the runner
+  resolves the executable, for example because a script's shebang interpreter
+  is missing, the Run fails with exit `1`. The report used to give category
+  `exit` and child status `127`. It now gives category `spawn` and names
+  `exec` and its system error.
 - #432: a failed `read` on the pipes of a Process participant was reported as
   `exit`, although the child could still run. Now it is a `run` failure.
 - A failed `poll`, or a failed `read` of stdout, while the runner waits for a
@@ -69,18 +72,14 @@ For a bounded CI wait, add the optional run-boundary guard:
 sil-run manifest.json --participant-timeout-ms 5000 -o out.mcap
 ```
 
-The value is a positive wall-clock duration in milliseconds. It applies
-independently to each Process participant's complete exchange of a request and
-its `ready` or `step_done` response. The deadline starts before the runner
-writes the request, so it also bounds a write to a child that stops reading its
-stdin. A missed deadline is a Run failure (exit 1), not a Manifest
-change: the option is absent from the Manifest and its hash. Omitting it keeps
-the existing unlimited-wait behavior.
-
-The same bound applies to the wait for each Process participant to exit after
-the `shutdown` line (#428). A participant that is still running when it
-expires fails the Run with category `timeout`. Without the option, the runner
-waits until the participant exits.
+The value is a positive wall-clock duration in milliseconds. Each Process
+participant gets a fresh deadline for the wait for `exec`, each complete
+`init`/`ready` or `step`/`step_done` exchange, and the wait for the direct
+child to exit at shutdown (#428). The exchange deadline starts before the
+runner writes the request, so it also bounds a write to a child that stops
+reading its stdin. The shutdown deadline starts before the runner sends
+`shutdown`. A missed deadline fails the Run with exit `1` and category
+`timeout`. Omitting the option leaves these waits unlimited.
 
 Compatibility (#428): before, the runner gave about 2 s and then reported the
 signal that it sent as category `exit`. A configured bound of less than 2 s
@@ -97,9 +96,9 @@ sil-run-diagnostics manifest.json --participant-timeout-ms 5000 \
   --hold-deadline controller --launch-wrapper controller ./gdb-wrapper.sh
 ```
 
-- The named participant has no Response deadline, for `ready` and for every
-  `step_done`. Every other Process participant keeps
-  `--participant-timeout-ms`, so a hang there still fails the Run (exit 1).
+- The named participant is exempt from the deadline during the wait for
+  `exec`, request and response exchanges, and shutdown. Every other Process
+  participant keeps its configured deadline.
 - The name must be a Process participant of the Manifest, else exit 2. One
   FMU importer group is one Process participant.
 - A Native participant has no Response deadline. A stop in it halts the
@@ -191,8 +190,6 @@ participant and its descendants at Run shutdown, as for a direct `sil-run`.
 When you omit the keyword, the wait stays unlimited and the Manifest hash, exit
 codes, and Recording bytes do not change.
 
-The deadline is not a bound on the whole job. It covers only the exchange of
-each request and response of each Process participant. Native participants run in the runner process, so
-a Native callback that does not return is not bounded by this option. Give the
-CI job its own overall timeout (for example `timeout-minutes` in GitHub
-Actions). That timeout bounds this case and all other waits.
+The deadlines apply to individual Process participant waits. Use an overall
+CI job timeout, such as `timeout-minutes` in GitHub Actions, to bound the
+whole Run, including Native callbacks running in the runner process.
