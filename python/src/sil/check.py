@@ -61,7 +61,7 @@ def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,
                 proc = subprocess.run(
                     [str(runner), str(manifest), "-o", str(mcap_path),
                      *deadline_argument],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, errors="replace",
                 )
             except OSError as error:
                 # A runner that cannot start is an environment problem. Exit
