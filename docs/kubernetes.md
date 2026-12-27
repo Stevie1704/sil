@@ -280,7 +280,8 @@ spec:
                   fail "bad checksum for $file"
               done < SHA256SUMS || fail "read checksums"
               attempt="$RESULT/attempts/$POD_UID"
-              rclone copy . "$attempt" || fail "outputs"
+              rclone copy . "$attempt" --include '/out.mcap*' \
+                --include '/exit-code' --include '/SHA256SUMS' || fail "outputs"
               sums=$(sha256sum SHA256SUMS) || fail "checksum digest"
               printf '{"sil_job_result": 1, "attempt": "%s", "exit_code": %s, "sha256sums_sha256": "%s"}\n' \
                 "$POD_UID" "$code" "${sums%% *}" > /tmp/completion.json || fail "record"
