@@ -56,11 +56,11 @@ parts that it needs:
 | --- | --- | --- | --- |
 | `/workspace/in/manifest.json` | `fetch` | Read-only | The Manifest, byte for byte. Its hash is the SHA-256 of these bytes. |
 | `/workspace/in/…` | `fetch` | Read-only | Recordings, FMU archives, Native libraries, participant files |
-| `/workspace/out/out.mcap` | `run` | Read-write | The Recording |
-| `/workspace/out/out.mcap.provenance.json` | `run` | Read-write | The [provenance side-car](provenance.md) |
+| `/workspace/out/out.mcap` | `run` | Read-write | The Recording, if opened |
+| `/workspace/out/out.mcap.provenance.json` | `run` | Read-write | The [provenance side-car](provenance.md), if the Manifest loaded |
 | `/workspace/out/out.mcap.failure.json` | `run` | Read-write | The [failure report](failure-report.md), only after exit `1` or `2` |
 | `/workspace/out/exit-code` | `run` | Read-write | The exit code of `sil-run` |
-| `/workspace/out/SHA256SUMS` | `upload` | Not mounted | The SHA-256 of each output file |
+| `/workspace/out/SHA256SUMS` | `upload` | Not mounted | The SHA-256 of each `out.mcap*` file |
 
 Rules for the platform service:
 
@@ -107,8 +107,8 @@ the shared `result.json`:
 
 ```text
 s3:results/exec-0001/
-  attempts/<pod-uid>/out.mcap
-  attempts/<pod-uid>/out.mcap.provenance.json
+  attempts/<pod-uid>/out.mcap                  (if opened)
+  attempts/<pod-uid>/out.mcap.provenance.json  (if the Manifest loaded)
   attempts/<pod-uid>/out.mcap.failure.json     (after exit 1 or 2)
   attempts/<pod-uid>/exit-code
   attempts/<pod-uid>/SHA256SUMS
@@ -123,11 +123,21 @@ Both records use the same format:
  "sha256sums_sha256": "<SHA-256 of attempts/<pod-uid>/SHA256SUMS>"}
 ```
 
-The platform service reads the attempt completion records, checks that the
-attempt UID matches the path and that the exit code is `0`, `1` or `2`, and
-verifies the digest of `SHA256SUMS` and the file digests it lists. The service
-accepts one verified attempt by creating `result.json` with that record's
-contents. Use the store's atomic create-if-absent operation, such as S3
+The platform service verifies each attempt before accepting it.
+
+1. Check that the UID in `completion.json` matches the attempt path and
+   that `exit_code` matches `exit-code`. Accept only `0`, `1` or `2`.
+2. Require the Recording and provenance side-car for exit `0`. For exit
+   `1` or `2`, require the failure report. Reject empty required files.
+   A failed Run can also leave a partial Recording or a side-car.
+3. Check the digest of `SHA256SUMS` against `sha256sums_sha256`. Require
+   exactly one complete checksum line for each required file and every other
+   `out.mcap*` file in the attempt. Reject any other paths and verify each
+   file digest.
+   `sha256sum -c` alone can pass a truncated list that ends on a line boundary.
+
+The service copies one verified attempt's `completion.json` into `result.json`
+using the store's atomic create-if-absent operation, such as S3
 `PutObject` with `If-None-Match: *`. If another service worker already created
 the result, use the stored record. After an uncertain write, read the
 result and retry the conditional create if it is still absent. Give the Job
@@ -256,9 +266,19 @@ spec:
               fail() { echo "upload failed: $1" >&2; exit 70; }
               cd /workspace/out || fail "workspace"
               code=$(cat exit-code) || fail "no exit code"
-              case "$code" in 0|1|2) ;; *) fail "invalid exit code: $code" ;; esac
-              find . -type f ! -name SHA256SUMS ! -name exit-code \
-                -exec sha256sum {} + > SHA256SUMS || fail "checksums"
+              case "$code" in
+                0) test -s out.mcap && test -s out.mcap.provenance.json ||
+                     fail "missing Run outputs" ;;
+                1|2) test -s out.mcap.failure.json || fail "missing failure report" ;;
+                *) fail "invalid exit code: $code" ;;
+              esac
+              sha256sum ./out.mcap* > SHA256SUMS || fail "checksums"
+              # BusyBox can report success after a short write on a full volume.
+              for file in ./out.mcap*; do
+                read -r digest path || fail "incomplete checksums"
+                [ "${#digest}" -eq 64 ] && [ "$path" = "$file" ] ||
+                  fail "bad checksum for $file"
+              done < SHA256SUMS || fail "read checksums"
               attempt="$RESULT/attempts/$POD_UID"
               rclone copy . "$attempt" || fail "outputs"
               sums=$(sha256sum SHA256SUMS) || fail "checksum digest"
@@ -347,10 +367,11 @@ of the [failure report](failure-report.md):
 
 For a retry, start a new Job with a new result prefix.
 
-`sil-run` writes the Manifest hash to its log. The side-car also holds it as
-`manifest_hash`.
-
 ## Provenance
+
+`sil-run` prints the Manifest hash on success. An invalid Manifest such as
+`{}` fails to load. In that case, `sil-run` exits `2` and writes only the
+failure report. The service still has the Manifest hash from the input list.
 
 With `--provenance-mode external`, SiL hashes no artifact and no output; the
 side-car shows `omitted`. The platform service owns artifact identity
@@ -359,8 +380,8 @@ It binds these values to its execution record:
 
 - the SHA-256 of each input, the Manifest included, from the input list;
 - the platform digest of the Run image;
-- the Manifest hash from the side-car, which must equal the SHA-256 of
-  `manifest.json`;
+- if the Run wrote a side-car, its `manifest_hash`, which must equal the
+  SHA-256 of `manifest.json`;
 - `result.json`, and through it `SHA256SUMS`.
 
 The `run` container mounts the inputs read-only, so the bytes that the Run
