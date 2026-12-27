@@ -29,6 +29,7 @@ from scheduler_trace import (
     run_case,
     write_manifest,
 )
+from test_replay_bounded import tick, write_recording
 
 CASES = corpus()
 
@@ -137,6 +138,34 @@ class TestObservation:
 
 
 class TestDivergenceReport:
+    def test_reports_broken_burst_before_late_replay_marker(self, tmp_path):
+        case = REPLAY_TIE
+        out = write_recording(tmp_path / "late.mcap", [
+            ("trace.alpha", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 0, tick(0, 0)),
+            ("trace.charlie", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 4, tick(0, 1)),
+            ("trace.bravo", "toy.Counter", 4, tick(4, 2)),
+        ])
+        with pytest.raises(AssertionError) as error:
+            assert_same_trace(case, expected_trace(case), observed_trace(case, out))
+        report = str(error.value)
+        assert ("entry 2: expected (0, 'bravo', 'message-1'), "
+                "observed (0, 'charlie', 'step')") in report
+        assert "pytest tests/test_scheduler_trace.py -k 'replay-tie'" in report
+
+    def test_reports_wrong_marker_time_when_it_is_the_first_difference(self, tmp_path):
+        case = REPLAY_TIE
+        out = write_recording(tmp_path / "wrong-time.mcap", [
+            ("trace.alpha", "toy.Counter", 0, tick(0, 0)),
+            ("trace.bravo", "toy.Counter", 0, tick(4, 0)),
+        ])
+        with pytest.raises(AssertionError) as error:
+            assert_same_trace(case, expected_trace(case), observed_trace(case, out))
+        report = str(error.value)
+        assert "entry 1: marker for 4 ns was published at 0 ns" in report
+        assert "pytest tests/test_scheduler_trace.py -k 'replay-tie'" in report
+
     def test_reports_reversed_ties(self):
         expected = [(0, "a", "t"), (0, "b", "t")]
         assert first_divergence(expected, expected[::-1]) == (

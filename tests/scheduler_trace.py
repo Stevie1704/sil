@@ -12,7 +12,9 @@ import random
 import struct
 import subprocess
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
+from itertools import zip_longest
 from pathlib import Path
 
 from conftest import BUILD_DIR, ROOT, run_manifest
@@ -108,7 +110,10 @@ def marker_count(schedule: Task | ReplayParticipant, duration_ns: int) -> int:
     return (duration_ns - 1 - schedule.offset_ns) // schedule.period_ns + 1
 
 
-def expected_trace(case: Case) -> list[tuple[int, str, str]]:
+Marker = tuple[int, str, str]
+
+
+def expected_trace(case: Case) -> list[Marker]:
     """The complete stored Publish order that the contract requires."""
     entries = registration_entries(case)
     total = sum(marker_count(e.schedule, case.duration_ns) for e in entries)
@@ -202,17 +207,16 @@ def run_case(sil_run: Path, case: Case, workdir: Path):
     return out
 
 
-def observed_trace(case: Case, mcap_path: Path) -> list[tuple[int, str, str]]:
-    """The markers in stored Publish order, without sorting or deduplication."""
+def observed_trace(case: Case, mcap_path: Path) -> Iterator[Marker]:
+    """Yield in stored Publish order so a later error cannot mask an earlier one."""
     by_channel = {channel_of(p.name): p for p in case.participants}
-    trace = []
     with open(mcap_path, "rb") as f:
-        for _, channel, message in make_reader(f).iter_messages(
-                log_time_order=False):
+        messages = make_reader(f).iter_messages(log_time_order=False)
+        for i, (_, channel, message) in enumerate(messages):
             p = by_channel[channel.topic]
             marker_ns, index = struct.unpack("<Qq", message.data)
             assert marker_ns == message.log_time, (
-                f"case {case.case_id}: entry {len(trace)}: marker for "
+                f"case {case.case_id}: entry {i}: marker for "
                 f"{marker_ns} ns was published at {message.log_time} ns"
                 f"\n{failure_context(case)}")
             if isinstance(p, NativeParticipant):
@@ -221,8 +225,7 @@ def observed_trace(case: Case, mcap_path: Path) -> list[tuple[int, str, str]]:
                 marker = f"message-{index}"
             else:
                 marker = "step"
-            trace.append((message.log_time, p.name, marker))
-    return trace
+            yield message.log_time, p.name, marker
 
 
 def failure_context(case: Case) -> str:
@@ -232,21 +235,21 @@ def failure_context(case: Case) -> str:
             f"\ninput schedule:\n{case.describe()}")
 
 
-def first_divergence(expected: list, observed: list) -> str | None:
+def first_divergence(expected: Iterable[Marker],
+                     observed: Iterable[Marker]) -> str | None:
     """Describe the first entry where two traces differ, or None."""
-    for i, (want, got) in enumerate(zip(expected, observed)):
+    for i, (want, got) in enumerate(zip_longest(expected, observed)):
+        if got is None:
+            return f"entry {i}: observed trace ends early, expected {want}"
+        if want is None:
+            return f"entry {i}: observed trace has an extra entry {got}"
         if want != got:
             return f"entry {i}: expected {want}, observed {got}"
-    if len(observed) < len(expected):
-        return (f"entry {len(observed)}: observed trace ends early, expected "
-                f"{expected[len(observed)]}")
-    if len(observed) > len(expected):
-        return (f"entry {len(expected)}: observed trace has an extra entry "
-                f"{observed[len(expected)]}")
     return None
 
 
-def assert_same_trace(case: Case, expected: list, observed: list) -> None:
+def assert_same_trace(case: Case, expected: Iterable[Marker],
+                      observed: Iterable[Marker]) -> None:
     divergence = first_divergence(expected, observed)
     assert divergence is None, (
         f"case {case.case_id}: sil-run trace differs from the contract at "
