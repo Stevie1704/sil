@@ -74,9 +74,13 @@ Rules for the platform service:
 - Put Process executables and Native libraries that are built for the node
   into an image that you derive from the SiL image
   ([Container deployment](container.md)). A fetched file has no execute bit,
-  and the image digest then pins these artifacts. A Process participant
-  command that starts an interpreter, such as `python adapter.py`, can use a
-  fetched script.
+  and the image digest then pins these artifacts.
+- For a fetched Python script at `/workspace/in/adapter.py`, set the Process
+  participant's Manifest `command` to `["python3", "./adapter.py"]`. The
+  slash tells `sil-run` to resolve the existing script beside
+  `/workspace/in/manifest.json`. A bare `adapter.py` is passed as written,
+  so Python looks for it in the Participant's own working directory. See the
+  [Process command path rules](step-protocol.md#command-path-decision).
 - A Replay participant reads only SiL Recordings (`sil_pod` encoding). Cut a
   window with `sil recording window` ([Replay](replay.md)) before the Run.
   Convert other logs before the Run.
