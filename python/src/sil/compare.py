@@ -538,8 +538,9 @@ def _messages(path: Path, schemas: dict,
 
 
 def _identity(path: Path) -> dict:
-    return {"path": str(path),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    with path.open("rb") as recording:
+        sha256 = hashlib.file_digest(recording, "sha256").hexdigest()
+    return {"path": str(path), "sha256": sha256}
 
 
 # -- the command ----------------------------------------------------------------

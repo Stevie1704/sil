@@ -39,7 +39,8 @@ MAX_PARTICIPANT_TIMEOUT_MS = 2**63 - 1
 
 
 def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as recording:
+        return hashlib.file_digest(recording, "sha256").hexdigest()
 
 
 def check(runner: Path, manifest: Path, out=sys.stdout, err=sys.stderr,

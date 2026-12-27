@@ -8,7 +8,9 @@ held; that deterministic value establishes the bound. Linux RSS only
 corroborates it.
 """
 
+import builtins
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -20,6 +22,8 @@ from mcap.reader import make_reader
 from mcap.writer import CompressionType, Writer
 
 from conftest import ROOT, run_manifest
+from sil.check import check
+from sil.compare import main as compare_main
 from sil.manifest import Manifest
 from test_run_boundary import read_mcap
 from toys import TOY_SCHEMAS, add_accumulator, toy_manifest
@@ -66,18 +70,145 @@ def ticks_at(*times):
     return [("ticks", "toy.Counter", t, tick(i, i + 1)) for i, t in enumerate(times)]
 
 
-def long_recording(path, *, noise_per_tick):
+def long_recording(path, *, noise_per_tick, first_value=1):
     """Ten selected ticks, each followed by `noise_per_tick` large payloads on
     an unselected channel, so file length scales with `noise_per_tick` while
     the selected stream stays the same."""
     messages = []
     for i in range(10):
         t = i * 10 * MS
-        messages.append(("ticks", "toy.Counter", t, tick(i, i + 1)))
+        value = first_value if i == 0 else i + 1
+        messages.append(("ticks", "toy.Counter", t, tick(i, value)))
         for n in range(noise_per_tick):
             messages.append(("noise", "big.Blob", t,
                              bytes([(i + n) % 256]) * BLOB_BYTES))
     return write_recording(path, messages)
+
+
+def reject_whole_recording_reads(monkeypatch):
+    # Guard the file boundary used by Path.open and built-in open. MCAP can
+    # still read its individual chunks, regardless of the hashing block size.
+    open_file = io.open
+
+    def guarded_open(file, mode="r", *args, **kwargs):
+        stream = open_file(file, mode, *args, **kwargs)
+        if mode == "rb" and isinstance(file, (str, os.PathLike)) and (
+            pathlib.Path(file).suffix == ".mcap"
+        ):
+            size_on_disk = os.fstat(stream.fileno()).st_size
+            read = stream.read
+            readinto = stream.readinto
+
+            def read_recording(size=-1):
+                assert 0 <= size < size_on_disk, "whole-file read of a Recording"
+                return read(size)
+
+            def read_recording_into(buffer):
+                assert memoryview(buffer).nbytes < size_on_disk, (
+                    "whole-file read into a Recording-sized buffer"
+                )
+                return readinto(buffer)
+
+            stream.read = read_recording
+            stream.readinto = read_recording_into
+        return stream
+
+    monkeypatch.setattr(builtins, "open", guarded_open)
+    monkeypatch.setattr(io, "open", guarded_open)
+
+
+@pytest.mark.parametrize("first_value, exit_code, verdict", [
+    (1, 0, "deterministic"),
+    (101, 3, "violation"),
+])
+def test_check_hashes_long_recordings_incrementally(
+        tmp_path, monkeypatch, first_value, exit_code, verdict):
+    first_run = long_recording(tmp_path / "first.mcap", noise_per_tick=16,
+                               first_value=first_value)
+    second_run = long_recording(tmp_path / "second.mcap", noise_per_tick=16)
+    expected_hashes = [hashlib.sha256(path.read_bytes()).hexdigest()
+                       for path in (first_run, second_run)]
+    # A runner that supplies two known outputs makes the violation repeatable.
+    runner = tmp_path / "fixture-runner"
+    runner.write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, shutil, sys\n"
+        "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+        f"source = {str(first_run)!r} if out.name == 'run1.mcap' else {str(second_run)!r}\n"
+        "shutil.copyfile(source, out)\n"
+    )
+    runner.chmod(0o755)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+    kept = tmp_path / "kept"
+    out, err = io.StringIO(), io.StringIO()
+    reject_whole_recording_reads(monkeypatch)
+
+    assert check(runner, manifest, out, err, keep=kept, as_json=True) == exit_code
+    assert err.getvalue() == ""
+    report = json.loads(out.getvalue())
+    assert report["sil_check_report"] == 1
+    assert report["verdict"] == verdict
+    assert report["runs"] == [
+        {"sha256": expected, "recording": str(kept / f"run{i}.mcap")}
+        for i, expected in enumerate(expected_hashes, start=1)
+    ]
+    first = report["first_difference"]
+    if exit_code == 0:
+        assert first is None
+    else:
+        assert first["kind"] == "message"
+        assert first["channel"] == "ticks"
+        assert first["t_ns"] == first["message_index"] == 0
+        assert first["detail"] == (
+            "Message 0 in stored order, on Channel 'ticks' at t_ns 0, "
+            "has a different payload"
+        )
+
+
+@pytest.mark.parametrize("first_value, exit_code, verdict", [
+    (1, 0, "pass"),
+    (101, 1, "fail"),
+])
+def test_compare_hashes_long_recordings_incrementally(
+        tmp_path, monkeypatch, capsys, first_value, exit_code, verdict):
+    actual = long_recording(tmp_path / "actual.mcap", noise_per_tick=16,
+                            first_value=first_value)
+    # Even on a pass, the unselected noise makes the two file hashes differ.
+    reference = long_recording(tmp_path / "reference.mcap", noise_per_tick=17)
+    expected_hashes = {role: {"path": str(path),
+                              "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                       for role, path in (("actual", actual), ("reference", reference))}
+    contract = tmp_path / "contract.json"
+    contract.write_text(json.dumps({
+        "sil_comparison": 1,
+        "evaluation": {"from_ns": 0, "to_ns": 90 * MS},
+        "channels": {"ticks": {
+            "actual_offset_ns": 0,
+            "reference_offset_ns": 0,
+            "observations": {"start_ns": 0, "stop_ns": 90 * MS, "step_ns": 10 * MS},
+            "fields": {"seq": "exact", "value": "exact"},
+        }},
+    }))
+    reject_whole_recording_reads(monkeypatch)
+
+    assert compare_main([str(contract), str(actual), str(reference), "--json"]) == exit_code
+    output = capsys.readouterr()
+    assert output.err == ""
+    report = json.loads(output.out)
+    assert report["sil_comparison_report"] == 1
+    assert report["verdict"] == verdict
+    for role, identity in expected_hashes.items():
+        assert report[role] == identity
+    assert report["coverage"] == []
+    assert report["channels"]["ticks"]["checked"] == 10
+    assert report["divergences"] == (0 if verdict == "pass" else 1)
+    assert report["first_divergence"] == (None if exit_code == 0 else {
+        "kind": "value", "channel": "ticks", "reference_channel": "ticks",
+        "field": "value", "observation_ns": 0, "actual_publication_ns": 0,
+        "reference_time_ns": 0, "actual": 101, "expected": 1,
+        "tolerance": "exact", "abs_error": None,
+    })
 
 
 def largest_record_body(path):
