@@ -42,6 +42,7 @@ import math
 import struct
 import sys
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 from mcap.exceptions import McapError
@@ -407,7 +408,15 @@ def _judge(actual, expected, rule) -> tuple[str | None, dict]:
     if not (math.isfinite(actual) and math.isfinite(expected)):
         return "nonfinite", {"tolerance": tolerance}
     error = abs(actual - expected)
-    if error <= allowed:
+    if error == allowed == math.inf:
+        # Two overflows lose the ordering. Compare the finite inputs exactly.
+        reference = Fraction(expected)
+        exact_error = abs(Fraction(actual) - reference)
+        exact_allowed = Fraction(rule.atol) + Fraction(rule.rtol) * abs(reference)
+        passes = exact_error <= exact_allowed
+    else:
+        passes = error <= allowed
+    if passes:
         return None, {}
     return "value", {"tolerance": tolerance, "abs_error": _json_value(error)}
 
