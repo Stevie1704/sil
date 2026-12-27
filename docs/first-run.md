@@ -101,10 +101,22 @@ API, read [Shared-library participants](library.md).
 ## Process participant (vECU)
 
 A Process participant is an executable that the kernel starts as a child
-process and steps over the [Step protocol](step-protocol.md). A C or C++
-vECU links the [Step client](step-protocol.md#step-client-for-c-and-c): the
-client reads and writes the protocol lines, and your code gives only the
-behavior.
+process and steps over the [Step protocol](step-protocol.md). In this
+example, a C or C++ vECU links the
+[Step client](step-protocol.md#step-client-for-c-and-c), which handles the
+protocol lines.
+
+To run the example below, use a wheel that exports `examples/step-client`
+and the matching native development archive, which supplies
+`include/sil/step_client.h` and `libsil_step_client.a`. The client files
+for compiling and linking come from the native development archive. Use the
+runtime image to run a Process executable built for its Linux platform.
+
+SiL v0.4.0 shipped before the C/C++ Step client and its example. With v0.4.0,
+run `sil docs step-protocol` to read the installed contract and implement the
+protocol in your executable. To follow the commands below, build a checkout
+that includes the client and
+[install its wheel and native files into a staged prefix](getting-started.md#install-and-run-from-a-staged-prefix).
 
 1. `sil examples` exports the `step-client` example: `participant.c`,
    `schemas.json` and `manifest.py` ([Installed examples](examples.md)).
