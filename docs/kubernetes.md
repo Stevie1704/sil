@@ -16,10 +16,10 @@ Storage and HTTPS.
 
 | Component | Does | Does not |
 | --- | --- | --- |
-| Platform service (can run in another cluster) | Finds the inputs in its catalog. Writes the input list with the SHA-256 of each file, the Manifest included. Starts the Job. Reads the outcome from the result record. Decides about retries of a failed Run. | Mount files into the Job. A volume belongs to one cluster. |
+| Platform service (can run in another cluster) | Finds the inputs in its catalog. Writes the input list with the SHA-256 of each file, the Manifest included. Starts the Job. Selects a completed attempt and publishes the accepted result. Decides about retries of a failed Run. | Mount files into the Job. A volume belongs to one cluster. |
 | `fetch` init container | Copies each input from storage into `/workspace/in`. Checks each SHA-256. | Change an input. |
-| `run` init container (SiL image, or an image derived from it) | Runs `sil-run` on local files. Writes the exit code to a file. | Write to `/workspace/in`. |
-| `upload` container | Writes the output digests, uploads the outputs of this attempt, and publishes the result record last. | Overwrite a published result. |
+| `run` init container (SiL image, or an image derived from it) | Runs `sil-run` on local files. Writes the exit code to a file for Run outcomes (`0`, `1` or `2`). | Write to `/workspace/in`. |
+| `upload` container | Writes the output digests, uploads the outputs of this attempt, and publishes its completion record last. | Write the accepted result. |
 
 ## Trust model
 
@@ -102,7 +102,8 @@ and must not contain `..`.
 ## Result layout
 
 Each attempt of the Job uploads below its own pod UID. The `upload` container
-publishes the result record last:
+publishes its own `completion.json` last. The platform service publishes
+the shared `result.json`:
 
 ```text
 s3:results/exec-0001/
@@ -111,29 +112,41 @@ s3:results/exec-0001/
   attempts/<pod-uid>/out.mcap.failure.json     (after exit 1 or 2)
   attempts/<pod-uid>/exit-code
   attempts/<pod-uid>/SHA256SUMS
+  attempts/<pod-uid>/completion.json
   result.json
 ```
+
+Both records use the same format:
 
 ```json
 {"sil_job_result": 1, "attempt": "<pod-uid>", "exit_code": 0,
  "sha256sums_sha256": "<SHA-256 of attempts/<pod-uid>/SHA256SUMS>"}
 ```
 
-`result.json` is the completion signal. Until it exists, the result is not
-complete, also when some attempt files exist. The record names the accepted
-attempt. Its digest binds the record to `SHA256SUMS`, and `SHA256SUMS` binds
-it to each output file. The first attempt that publishes a record wins. A
-later attempt finds the record and ends without a change.
+The platform service reads the attempt completion records, checks that the
+attempt UID matches the path and that the exit code is `0`, `1` or `2`, and
+verifies the digest of `SHA256SUMS` and the file digests it lists. The service
+accepts one verified attempt by creating `result.json` with that record's
+contents. Use the store's atomic create-if-absent operation, such as S3
+`PutObject` with `If-None-Match: *`. If another service worker already created
+the result, use the stored record. After an uncertain write, read the
+result and retry the conditional create if it is still absent. Give the Job
+write access only below `attempts/` and reserve writes to `result.json` for
+the service.
 
-Attempts that do not publish a record stay in the store. Delete them with a
-lifecycle rule on `attempts/`, or with the service after it reads
-`result.json`.
+Consumers treat only `result.json` as completion. After all pods have
+stopped and the service has accepted a result or closed the execution as
+an infrastructure failure, the service can delete unselected or incomplete
+attempts. Keep the accepted attempt's files for as long as its result is
+retained.
 
 ## Example Job
 
 The example uses three containers in sequence. `run` is an init container, so
-`upload` starts only after the Run ends. `run` always exits `0` and writes the
-Run exit code to a file, so a failed Run still uploads its failure report.
+`upload` starts only after the Run ends with exit `0`, `1` or `2`. For these
+statuses, `run` writes the exit code and exits `0`, so a failed Run still
+uploads its failure report. Any other runner status, such as a shell status
+from SIGKILL, fails the init container with exit `70` before publication.
 
 ```yaml
 apiVersion: batch/v1
@@ -189,7 +202,7 @@ spec:
             - |
               set -eu
               mkdir -p /workspace/in /workspace/out
-              while read -r sha path source; do
+              while read -r sha path source || [ -n "$sha" ]; do
                 case "$path" in /*|*..*) echo "bad path: $path" >&2; exit 64;; esac
                 rclone copyto "$source" "/workspace/in/$path"
                 echo "$sha  /workspace/in/$path" | sha256sum -c -
@@ -203,11 +216,15 @@ spec:
           command: ["/bin/sh", "-c"]
           args:
             - |
+              code=0
               sil-run /workspace/in/manifest.json \
                 -o /workspace/out/out.mcap \
                 --provenance-mode external \
-                --participant-timeout-ms 60000
-              echo $? > /workspace/out/exit-code
+                --participant-timeout-ms 60000 || code=$?
+              case "$code" in
+                0|1|2) printf '%s\n' "$code" > /workspace/out/exit-code ;;
+                *) echo "unexpected sil-run exit status: $code" >&2; exit 70 ;;
+              esac
           resources:
             requests: {cpu: "2", memory: 4Gi, ephemeral-storage: 20Gi}
             limits: {memory: 4Gi}
@@ -237,18 +254,17 @@ spec:
               # Every failure of this script exits 70, so that the Job
               # never reads an upload failure as a Run result (1 or 2).
               fail() { echo "upload failed: $1" >&2; exit 70; }
-              if rclone lsf "$RESULT/result.json" | grep -q .; then
-                echo "result already published" >&2; exit 0
-              fi
               cd /workspace/out || fail "workspace"
               code=$(cat exit-code) || fail "no exit code"
-              find . -type f ! -name SHA256SUMS ! -name exit-code | sort \
-                | xargs sha256sum > SHA256SUMS || fail "checksums"
-              rclone copy --immutable . "$RESULT/attempts/$POD_UID" || fail "outputs"
+              case "$code" in 0|1|2) ;; *) fail "invalid exit code: $code" ;; esac
+              find . -type f ! -name SHA256SUMS ! -name exit-code \
+                -exec sha256sum {} + > SHA256SUMS || fail "checksums"
+              attempt="$RESULT/attempts/$POD_UID"
+              rclone copy . "$attempt" || fail "outputs"
               sums=$(sha256sum SHA256SUMS) || fail "checksum digest"
               printf '{"sil_job_result": 1, "attempt": "%s", "exit_code": %s, "sha256sums_sha256": "%s"}\n' \
-                "$POD_UID" "$code" "${sums%% *}" > /tmp/result.json || fail "record"
-              rclone copyto --immutable /tmp/result.json "$RESULT/result.json" || fail "record"
+                "$POD_UID" "$code" "${sums%% *}" > /tmp/completion.json || fail "record"
+              rclone copyto /tmp/completion.json "$attempt/completion.json" || fail "record"
               exit "$code"
           volumeMounts:
             - {name: workspace, mountPath: /workspace/out, subPath: out}
@@ -302,18 +318,24 @@ from [Credentials](#credentials) with a deny-all egress policy on the Run pod.
 
 ## Outcome and retries
 
-The service reads `result.json`. The Job status shows only whether the
-infrastructure worked.
+The service reads the accepted Run outcome from `result.json`. Kubernetes
+reports Job status from pod exits. With overlapping pods or a pod that dies
+after uploading its completion record, Job status can differ from the
+accepted result. Reconcile available completion records even when the Job
+fails. If the Job is terminal and all its pods have stopped, close the
+execution as an infrastructure failure only if no valid result can be
+accepted.
 
-| `exit_code` | Meaning | Job status |
+| Attempt outcome | Meaning | Kubernetes behavior |
 | --- | --- | --- |
-| `0` | The Run passed. | Complete |
-| `1` | The Run failed. Read `category` in `out.mcap.failure.json`. | Failed (`PodFailurePolicy`) |
-| `2` | Manifest error. No Participant was stepped. | Failed (`PodFailurePolicy`) |
-| No record | Fetch or upload failed, or the pod was killed. A wrong input SHA-256 or a bad input path also fails `fetch`, and each retry fails again. | Failed (`BackoffLimitExceeded`) after the retries of Kubernetes |
+| `exit_code: 0` | The Run passed. | `upload` exits `0` after publication. |
+| `exit_code: 1` | The Run failed. Read `category` in `out.mcap.failure.json`. | `upload` exits `1`; `PodFailurePolicy` fails the Job. |
+| `exit_code: 2` | Manifest error. No Participant was stepped. | `upload` exits `2`; `PodFailurePolicy` fails the Job. |
+| No completion record | Fetch or upload failed, or the pod was killed before publication. A wrong input SHA-256 or a bad input path also fails `fetch`. | Kubernetes retries up to the backoff limit. Disrupted pods are ignored by the failure policy. |
 
-The Job does not retry a Run that ended with exit `1` or `2`. The service
-decides, with the `category` of the [failure report](failure-report.md):
+Once `upload` reports exit `1` or `2`, the policy stops Kubernetes retries.
+The service decides whether to retry the accepted Run using the `category`
+of the [failure report](failure-report.md):
 
 | `category` | Same inputs give the same result? | Service action |
 | --- | --- | --- |
