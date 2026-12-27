@@ -97,23 +97,24 @@ def reject_whole_recording_reads(monkeypatch):
         ):
             size_on_disk = os.fstat(stream.fileno()).st_size
             read = stream.read
+            readinto = stream.readinto
 
             def read_recording(size=-1):
                 assert 0 <= size < size_on_disk, "whole-file read of a Recording"
                 return read(size)
 
+            def read_recording_into(buffer):
+                assert memoryview(buffer).nbytes < size_on_disk, (
+                    "whole-file read into a Recording-sized buffer"
+                )
+                return readinto(buffer)
+
             stream.read = read_recording
+            stream.readinto = read_recording_into
         return stream
 
     monkeypatch.setattr(builtins, "open", guarded_open)
     monkeypatch.setattr(io, "open", guarded_open)
-
-
-def report_recordings(tmp_path, first_value):
-    a = long_recording(tmp_path / "actual.mcap", noise_per_tick=16,
-                       first_value=first_value)
-    b = long_recording(tmp_path / "reference.mcap", noise_per_tick=16)
-    return a, b
 
 
 @pytest.mark.parametrize("first_value, exit_code, verdict", [
@@ -122,16 +123,19 @@ def report_recordings(tmp_path, first_value):
 ])
 def test_check_hashes_long_recordings_incrementally(
         tmp_path, monkeypatch, first_value, exit_code, verdict):
-    a, b = report_recordings(tmp_path, first_value)
+    first_run = long_recording(tmp_path / "first.mcap", noise_per_tick=16,
+                               first_value=first_value)
+    second_run = long_recording(tmp_path / "second.mcap", noise_per_tick=16)
     expected_hashes = [hashlib.sha256(path.read_bytes()).hexdigest()
-                       for path in (a, b)]
+                       for path in (first_run, second_run)]
     # A runner that supplies two known outputs makes the violation repeatable.
     runner = tmp_path / "fixture-runner"
     runner.write_text(
         "#!/usr/bin/env python3\n"
         "import pathlib, shutil, sys\n"
         "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
-        f"shutil.copyfile({str(a)!r} if out.name == 'run1.mcap' else {str(b)!r}, out)\n"
+        f"source = {str(first_run)!r} if out.name == 'run1.mcap' else {str(second_run)!r}\n"
+        "shutil.copyfile(source, out)\n"
     )
     runner.chmod(0o755)
     manifest = tmp_path / "manifest.json"
@@ -198,7 +202,7 @@ def test_compare_hashes_long_recordings_incrementally(
         assert report[role] == identity
     assert report["coverage"] == []
     assert report["channels"]["ticks"]["checked"] == 10
-    assert report["divergences"] == exit_code
+    assert report["divergences"] == (0 if verdict == "pass" else 1)
     assert report["first_divergence"] == (None if exit_code == 0 else {
         "kind": "value", "channel": "ticks", "reference_channel": "ticks",
         "field": "value", "observation_ns": 0, "actual_publication_ns": 0,
