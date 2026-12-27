@@ -1,16 +1,8 @@
-"""Scheduler trace cases, the independent oracle, and the Recording reader (#404).
+"""Scheduler trace cases, independent oracle and Recording reader (#404, #474).
 
-A case is a successful periodic Run: Native participants with Tasks and Process
-participants with one Step each, and no Replay participants. The oracle states
-the scheduling contract directly over Python integers:
-
-- An entry is due at every `offset + k * period` (k >= 0) in [0, duration).
-- The trace is ordered by Virtual time, then priority, then registration index.
-- Registration indices follow name-sorted Participant setup and, inside one
-  Native participant, the declared Task order. A Process Step has offset 0.
-
-The oracle does not share code with the runner's slot selection, its overflow
-guard, or its Recording output (see `docs/scheduler-verification.md`).
+The oracle combines periodic Activations and monotone Replay inputs over
+Python integers. It does not share code with the runner's Slot selection,
+overflow guard or Recording output (see `docs/scheduler-verification.md`).
 """
 
 from __future__ import annotations
@@ -25,20 +17,22 @@ from pathlib import Path
 
 from conftest import BUILD_DIR, ROOT, run_manifest
 from mcap.reader import make_reader
+from test_replay_bounded import tick, write_recording
 from toys import toy_manifest
 
 U64_MAX = 2**64 - 1
 I32_MIN = -(2**31)
 I32_MAX = 2**31 - 1
 
-# The bound is on Activations, not on timestamps: a case can use times near
+# The bound is on markers, not on timestamps: a case can use times near
 # UINT64_MAX and still produce a short trace.
-MAX_ACTIVATIONS = 400
+MAX_MARKERS = 400
 # A broken scheduler that loops must fail with a message, not hang the suite.
 RUN_TIMEOUT_S = 60
 
 CORPUS_SEED = 404
 CORPUS_SIZE = 48
+MIXED_REPLAY_SIZE = 12
 
 TRACE_STEP = ROOT / "tests" / "participants" / "trace_step.py"
 
@@ -65,11 +59,18 @@ class ProcessParticipant:
 
 
 @dataclass(frozen=True)
+class ReplayParticipant:
+    name: str
+    times_ns: tuple[int, ...]
+    priority: int | None = None
+
+
+@dataclass(frozen=True)
 class Case:
     case_id: str
     duration_ns: int
     # Authoring order: the order the Manifest declares them in.
-    participants: tuple[NativeParticipant | ProcessParticipant, ...]
+    participants: tuple[NativeParticipant | ProcessParticipant | ReplayParticipant, ...]
 
     def describe(self) -> str:
         return json.dumps(asdict(self), indent=2)
@@ -77,13 +78,10 @@ class Case:
 
 @dataclass(frozen=True)
 class Entry:
-    """One periodic schedule entry, with its registration index."""
+    """One registered Task, Process Step or Replay participant."""
 
     participant: str
-    task: str
-    period_ns: int
-    offset_ns: int
-    priority: int
+    schedule: Task | ReplayParticipant
     index: int
 
 
@@ -93,34 +91,49 @@ def registration_entries(case: Case) -> list[Entry]:
     for p in sorted(case.participants, key=lambda p: p.name.encode()):
         if isinstance(p, NativeParticipant):
             for t in p.tasks:
-                entries.append(Entry(p.name, t.name, t.period_ns, t.offset_ns,
-                                     t.priority, len(entries)))
+                entries.append(Entry(p.name, t, len(entries)))
+        elif isinstance(p, ProcessParticipant):
+            step = Task("step", p.step_period_ns, 0, p.priority)
+            entries.append(Entry(p.name, step, len(entries)))
         else:
-            entries.append(Entry(p.name, "step", p.step_period_ns, 0,
-                                 p.priority, len(entries)))
+            entries.append(Entry(p.name, p, len(entries)))
     return entries
 
 
-def activation_count(entry: Entry, duration_ns: int) -> int:
-    if entry.offset_ns >= duration_ns:
+def marker_count(schedule: Task | ReplayParticipant, duration_ns: int) -> int:
+    if isinstance(schedule, ReplayParticipant):
+        return sum(t < duration_ns for t in schedule.times_ns)
+    if schedule.offset_ns >= duration_ns:
         return 0
-    return (duration_ns - 1 - entry.offset_ns) // entry.period_ns + 1
+    return (duration_ns - 1 - schedule.offset_ns) // schedule.period_ns + 1
 
 
 def expected_trace(case: Case) -> list[tuple[int, str, str]]:
-    """The complete ordered Activation trace that the contract requires."""
+    """The complete stored Publish order that the contract requires."""
     entries = registration_entries(case)
-    total = sum(activation_count(e, case.duration_ns) for e in entries)
-    assert total <= MAX_ACTIVATIONS, (
-        f"case {case.case_id} has {total} Activations, above the bound "
-        f"{MAX_ACTIVATIONS}")
+    total = sum(marker_count(e.schedule, case.duration_ns) for e in entries)
+    assert total <= MAX_MARKERS, (
+        f"case {case.case_id} has {total} markers, above the bound "
+        f"{MAX_MARKERS}")
     keyed = []
     for e in entries:
-        for k in range(activation_count(e, case.duration_ns)):
-            keyed.append((e.offset_ns + k * e.period_ns, e.priority, e.index,
-                          e.participant, e.task))
-    keyed.sort()
-    return [(t, participant, task) for t, _, _, participant, task in keyed]
+        schedule = e.schedule
+        if isinstance(schedule, ReplayParticipant):
+            # An omitted priority precedes even the lowest signed priority.
+            priority = (I32_MIN - 1 if schedule.priority is None
+                        else schedule.priority)
+            for i, t in enumerate(schedule.times_ns):
+                if t < case.duration_ns:
+                    keyed.append((t, priority, e.index, e.participant,
+                                  f"message-{i}"))
+        else:
+            for k in range(marker_count(schedule, case.duration_ns)):
+                t = schedule.offset_ns + k * schedule.period_ns
+                keyed.append((t, schedule.priority, e.index, e.participant,
+                              schedule.name))
+    # Stable sorting preserves stored order within an equal-time burst.
+    keyed.sort(key=lambda marker: marker[:3])
+    return [(t, participant, marker) for t, _, _, participant, marker in keyed]
 
 
 def channel_of(participant: str) -> str:
@@ -149,6 +162,14 @@ def write_manifest(case: Case, path: Path) -> Path:
                 subscribes=[],
                 publishes=[channel_of(p.name)],
             )
+        elif isinstance(p, ReplayParticipant):
+            channel = channel_of(p.name)
+            recording = write_recording(path.parent / f"{channel}.mcap", [
+                (channel, "toy.Counter", t, tick(t, i))
+                for i, t in enumerate(p.times_ns)
+            ])
+            m.add_replay(p.name, recording=recording, channels=[channel],
+                         priority=p.priority)
         else:
             m.add_process(
                 p.name,
@@ -189,13 +210,18 @@ def observed_trace(case: Case, mcap_path: Path) -> list[tuple[int, str, str]]:
         for _, channel, message in make_reader(f).iter_messages(
                 log_time_order=False):
             p = by_channel[channel.topic]
-            activation_ns, task_index = struct.unpack("<Qq", message.data)
-            assert activation_ns == message.log_time, (
-                f"case {case.case_id}: marker for {activation_ns} ns was "
-                f"published at {message.log_time} ns")
-            task = (p.tasks[task_index].name
-                    if isinstance(p, NativeParticipant) else "step")
-            trace.append((message.log_time, p.name, task))
+            marker_ns, index = struct.unpack("<Qq", message.data)
+            assert marker_ns == message.log_time, (
+                f"case {case.case_id}: entry {len(trace)}: marker for "
+                f"{marker_ns} ns was published at {message.log_time} ns"
+                f"\n{failure_context(case)}")
+            if isinstance(p, NativeParticipant):
+                marker = p.tasks[index].name
+            elif isinstance(p, ReplayParticipant):
+                marker = f"message-{index}"
+            else:
+                marker = "step"
+            trace.append((message.log_time, p.name, marker))
     return trace
 
 
@@ -231,6 +257,19 @@ def assert_same_trace(case: Case, expected: list, observed: list) -> None:
 
 def native(name: str, *tasks: tuple) -> NativeParticipant:
     return NativeParticipant(name, tuple(Task(*t) for t in tasks))
+
+
+DEFAULT_REPLAY = Case("default-replay", 10, (
+    ReplayParticipant("zulu", (0, 3, 3, 10, 11)),
+    ProcessParticipant("alpha", 5, I32_MIN),
+))
+
+
+REPLAY_TIE = Case("replay-tie", 5, (
+    ProcessParticipant("charlie", 5, 0),
+    ReplayParticipant("bravo", (0, 0, 4, 5), priority=0),
+    native("alpha", ("tick", 5, 0, 0)),
+))
 
 
 FIXED_CASES = (
@@ -274,6 +313,8 @@ FIXED_CASES = (
         native("ecu", ("fast", 5, 0, 0), ("slow", 10, 0, -1)),
         ProcessParticipant("bus", 25, 0),
     )),
+    DEFAULT_REPLAY,
+    REPLAY_TIE,
 )
 
 
@@ -325,5 +366,31 @@ def generated_case(index: int) -> Case:
     return Case(f"gen-{index:03d}", duration, tuple(participants))
 
 
+def generated_replay_case(index: int) -> Case:
+    rng = random.Random(f"{CORPUS_SEED}:replay:{index}")
+    step = rng.randint(3, 100)
+    steps = rng.randint(4, 12)
+    duration = step * steps
+    shared_slot = step * rng.randrange(1, steps)
+    priority = rng.choice(_PRIORITIES)
+    process, tasks, early, ranked = rng.sample(_NAMES, 4)
+
+    def times() -> tuple[int, ...]:
+        # Only Replay is due at 1 ns. Both bursts coincide with a Step.
+        burst = [shared_slot] * rng.randint(2, 12)
+        other = [rng.randrange(duration) for _ in range(4)]
+        return tuple(sorted([0, 1, *burst, *other, duration - 1, duration]))
+
+    return Case(f"mixed-replay-{index:03d}", duration, (
+        ProcessParticipant(process, step, priority),
+        native(tasks, ("tick", rng.randint(step, 2 * step), 0, priority)),
+        ReplayParticipant(early, times()),
+        ReplayParticipant(ranked, times(),
+                          priority if index % 2 else rng.choice(_PRIORITIES)),
+    ))
+
+
 def corpus() -> list[Case]:
-    return list(FIXED_CASES) + [generated_case(i) for i in range(CORPUS_SIZE)]
+    return (list(FIXED_CASES)
+            + [generated_case(i) for i in range(CORPUS_SIZE)]
+            + [generated_replay_case(i) for i in range(MIXED_REPLAY_SIZE)])
